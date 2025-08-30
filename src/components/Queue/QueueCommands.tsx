@@ -32,6 +32,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const chunks = useRef<Blob[]>([])
   const [isPaused, setIsPaused] = useState(false)
   const [copiedTranscript, setCopiedTranscript] = useState(false)
+  const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<null | "intake" | "followup">(null)
   const [instructionsText, setInstructionsText] = useState("")
@@ -44,6 +45,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionText, setNewSessionText] = useState("")
   const newSessionRef = useRef<HTMLDivElement>(null)
+  /* loading-panel dom ref */
+  const processingRef = useRef<HTMLDivElement>(null)
 
   /* ---------- template persistence ---------- */
   const STORAGE_KEYS = {
@@ -103,6 +106,15 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     if (newSessionRef.current) h = newSessionRef.current.offsetHeight + 10
     onTooltipVisibilityChange(true, h)
   }, [newSessionOpen])
+
+  /* notify parent while "Loading notes…" panel is shown */
+  useEffect(() => {
+    if (isProcessingTranscript && !audioResult) {
+      let h = 0
+      if (processingRef.current) h = processingRef.current.offsetHeight + 10
+      onTooltipVisibilityChange(true, h)
+    }
+  }, [isProcessingTranscript, audioResult])
 
   // auto-close right panel when gear panel closes
   useEffect(() => {
@@ -164,6 +176,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               sessionPatientRef.current = null
               sessionTemplateRef.current = null
               sessionTypeRef.current = null
+              setIsProcessingTranscript(false)
 
               setAudioResult(finalText)
             } catch (err) {
@@ -171,6 +184,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               sessionPatientRef.current = null
               sessionTemplateRef.current = null
               sessionTypeRef.current = null
+              setIsProcessingTranscript(false)
               const fallback = patient ? `Patient: ${patient}\n\nAudio analysis failed.` : 'Audio analysis failed.'
               setAudioResult(fallback)
             }
@@ -181,11 +195,13 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         recorder.start()
         setIsRecording(true)
         setIsPaused(false)
+        setIsProcessingTranscript(false)
       } catch (err) {
         setAudioResult('Could not start recording.')
       }
     } else {
       // Stop recording
+      setIsProcessingTranscript(true)
       mediaRecorder?.stop()
       setIsRecording(false)
       setMediaRecorder(null)
@@ -285,6 +301,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           >
             {isRecording ? (
               <span className={`${isPaused ? '' : 'animate-pulse'} whitespace-nowrap`}>Done</span>
+            ) : isProcessingTranscript ? (
+              <span className="animate-pulse whitespace-nowrap">Loading...</span>
             ) : (
               <span className="whitespace-nowrap">New session</span>
             )}
@@ -373,6 +391,17 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         </button>
         </div>{/* end scroll wrapper */}
       </div>
+
+      {/* ---------- Loading notes panel ---------- */}
+      {isProcessingTranscript && !audioResult && (
+        <div
+          ref={processingRef}
+          className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs border border-white/18 backdrop-blur-md"
+          style={{ lineHeight: "1.4" }}
+        >
+          Loading notes...
+        </div>
+      )}
 
       {/* ---------- New Session Panel ---------- */}
       {newSessionOpen && (
