@@ -317,6 +317,34 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           style={{ whiteSpace: "normal", lineHeight: "1.4" }}
           onClick={(e) => e.stopPropagation()}
         >
+          {/* close settings ✕ */}
+          <button
+            type="button"
+            onClick={() => setIsTooltipVisible(false)}
+            title="Close"
+            className="interactive"
+            style={{
+              position: "absolute",
+              top: 6,
+              right: 6,
+              width: 18,
+              height: 18,
+              lineHeight: "16px",
+              fontSize: 11,
+              textAlign: "center",
+              cursor: "pointer",
+              background: "rgba(0,0,0,0.6)",
+              border: "1px solid rgba(255,255,255,0.25)",
+              boxShadow: "0 1px 2px rgba(0,0,0,0.5)",
+              color: "#fff",
+              borderRadius: 4,
+              zIndex: 1200,
+              WebkitAppRegion: "no-drag"
+            } as React.CSSProperties}
+          >
+            ✕
+          </button>
+
           {/* Conditional rendering: settings or template editor */}
           {rightPanelMode === null ? (
             /* Settings panel */
