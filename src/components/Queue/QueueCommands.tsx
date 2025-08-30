@@ -36,6 +36,10 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const [rightPanelMode, setRightPanelMode] = useState<null | "intake" | "followup">(null)
   const [instructionsText, setInstructionsText] = useState("")
   const [templateText, setTemplateText] = useState("")
+  /* ---------- New Session panel state ---------- */
+  const [newSessionOpen, setNewSessionOpen] = useState(false)
+  const [newSessionText, setNewSessionText] = useState("")
+  const newSessionRef = useRef<HTMLDivElement>(null)
 
   /* ---------- template persistence ---------- */
   const STORAGE_KEYS = {
@@ -87,6 +91,14 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
     onTooltipVisibilityChange(isTooltipVisible, tooltipHeight)
   }, [isTooltipVisible])
+
+  /* notify parent when New-Session panel opens/closes */
+  useEffect(() => {
+    if (!newSessionOpen) return
+    let h = 0
+    if (newSessionRef.current) h = newSessionRef.current.offsetHeight + 10
+    onTooltipVisibilityChange(true, h)
+  }, [newSessionOpen])
 
   // auto-close right panel when gear panel closes
   useEffect(() => {
@@ -214,7 +226,18 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         <div className="flex items-center gap-2">
           <button
             className={`bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/70 flex items-center gap-1 ${isRecording && isPaused ? 'bg-red-500/70 hover:bg-red-500/90' : ''}`}
-            onClick={handleRecordClick}
+            onClick={() => {
+              if (isRecording) {
+                // stop current recording
+                mediaRecorder?.stop()
+                setIsRecording(false)
+                setMediaRecorder(null)
+                setIsPaused(false)
+              } else {
+                // open new-session panel
+                setNewSessionOpen(true)
+              }
+            }}
             type="button"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
@@ -308,6 +331,69 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         </button>
         </div>{/* end scroll wrapper */}
       </div>
+
+      {/* ---------- New Session Panel ---------- */}
+      {newSessionOpen && (
+        <div
+          ref={newSessionRef}
+          className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs border border-white/18 backdrop-blur-md relative"
+          style={{ lineHeight: "1.4" }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => setNewSessionOpen(false)}
+            title="Close"
+            className="interactive"
+            style={{
+              position: "absolute",
+              top: 6,
+              right: 6,
+              width: 18,
+              height: 18,
+              lineHeight: "16px",
+              fontSize: 11,
+              textAlign: "center",
+              cursor: "pointer",
+              background: "rgba(0,0,0,0.6)",
+              border: "1px solid rgba(255,255,255,0.25)",
+              boxShadow: "0 1px 2px rgba(0,0,0,0.5)",
+              color: "#fff",
+              borderRadius: 4,
+              zIndex: 1200,
+              WebkitAppRegion: "no-drag"
+            } as React.CSSProperties}
+          >
+            ✕
+          </button>
+          <div className="space-y-2">
+            <input
+              type="text"
+              className="w-full rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20"
+              placeholder="Add a short note for this session…"
+              value={newSessionText}
+              onChange={(e) => setNewSessionText(e.target.value)}
+              style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className="px-2 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none"
+                style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+              >
+                initial
+              </button>
+              <button
+                type="button"
+                className="px-2 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none"
+                style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+              >
+                follow up
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ---------- Settings panel (gear) ---------- */}
       {isTooltipVisible && (
