@@ -32,6 +32,9 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const chunks = useRef<Blob[]>([])
   const [isPaused, setIsPaused] = useState(false)
   const [copiedTranscript, setCopiedTranscript] = useState(false)
+  const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
+  /* ---------- transcript textarea ref ---------- */
+  const transcriptRef = useRef<HTMLTextAreaElement>(null)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<null | "intake" | "followup">(null)
   const [instructionsText, setInstructionsText] = useState("")
@@ -44,6 +47,15 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionText, setNewSessionText] = useState("")
   const newSessionRef = useRef<HTMLDivElement>(null)
+  /* loading-panel dom ref */
+  const processingRef = useRef<HTMLDivElement>(null)
+
+  /* --------------------------------------------------------------
+   * Feature-flag: scrollable transcript panel test mode
+   * Enable by running the renderer with  VITE_TEST_SCROLL_PANEL=true
+   * -------------------------------------------------------------- */
+  const TEST_SCROLL_PANEL =
+    import.meta.env.VITE_TEST_SCROLL_PANEL === "true"
 
   /* ---------- template persistence ---------- */
   const STORAGE_KEYS = {
@@ -103,6 +115,26 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     if (newSessionRef.current) h = newSessionRef.current.offsetHeight + 10
     onTooltipVisibilityChange(true, h)
   }, [newSessionOpen])
+
+  /* notify parent while "Loading notes…" panel is shown */
+  useEffect(() => {
+    if (isProcessingTranscript && !audioResult) {
+      let h = 0
+      if (processingRef.current) h = processingRef.current.offsetHeight + 10
+      onTooltipVisibilityChange(true, h)
+    }
+  }, [isProcessingTranscript, audioResult])
+
+  /* auto-scroll transcript textarea to bottom when new text lands */
+  useEffect(() => {
+    if (audioResult && transcriptRef.current) {
+      // wait for paint so scrollHeight is correct
+      requestAnimationFrame(() => {
+        const el = transcriptRef.current!
+        el.scrollTop = el.scrollHeight
+      })
+    }
+  }, [audioResult])
 
   // auto-close right panel when gear panel closes
   useEffect(() => {
@@ -164,6 +196,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               sessionPatientRef.current = null
               sessionTemplateRef.current = null
               sessionTypeRef.current = null
+              setIsProcessingTranscript(false)
 
               setAudioResult(finalText)
             } catch (err) {
@@ -171,6 +204,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               sessionPatientRef.current = null
               sessionTemplateRef.current = null
               sessionTypeRef.current = null
+              setIsProcessingTranscript(false)
               const fallback = patient ? `Patient: ${patient}\n\nAudio analysis failed.` : 'Audio analysis failed.'
               setAudioResult(fallback)
             }
@@ -181,11 +215,13 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         recorder.start()
         setIsRecording(true)
         setIsPaused(false)
+        setIsProcessingTranscript(false)
       } catch (err) {
         setAudioResult('Could not start recording.')
       }
     } else {
       // Stop recording
+      setIsProcessingTranscript(true)
       mediaRecorder?.stop()
       setIsRecording(false)
       setMediaRecorder(null)
@@ -222,7 +258,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   return (
     <div className="w-full" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
       <div
-        className="text-xs text-white/90 liquid-glass-bar py-1 px-2 flex items-center justify-between gap-2 draggable-area"
+        className="text-xs text-white/90 liquid-glass-bar py-1 px-2 flex items-center justify-between gap-2 draggable-area relative"
         style={
           {
             WebkitAppRegion: "drag",
@@ -285,6 +321,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           >
             {isRecording ? (
               <span className={`${isPaused ? '' : 'animate-pulse'} whitespace-nowrap`}>Done</span>
+            ) : isProcessingTranscript ? (
+              <span className="animate-pulse whitespace-nowrap">Loading...</span>
             ) : (
               <span className="whitespace-nowrap">New session</span>
             )}
@@ -372,7 +410,23 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           <IoLogOutOutline className="w-4 h-4" />
         </button>
         </div>{/* end scroll wrapper */}
+
+        {/* thin progress bar while transcript is processing */}
+        {isProcessingTranscript && (
+          <div className="absolute left-0 right-0 bottom-0 h-[2px] bg-white/40 animate-pulse pointer-events-none" />
+        )}
       </div>
+
+      {/* ---------- Loading notes panel ---------- */}
+      {isProcessingTranscript && !audioResult && (
+        <div
+          ref={processingRef}
+          className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs border border-white/18 backdrop-blur-md"
+          style={{ lineHeight: "1.4" }}
+        >
+          Loading notes...
+        </div>
+      )}
 
       {/* ---------- New Session Panel ---------- */}
       {newSessionOpen && (
@@ -653,7 +707,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       {audioResult && (
         <div
           className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs max-w-md border border-white/18 backdrop-blur-md relative"
-          style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: "1.4" }}
+          style={{ lineHeight: "1.4" }}
         >
           {/* in-content minimize (✕) */}
           <button
@@ -680,8 +734,21 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           >
             ✕
           </button>
-          <span className="font-semibold">Audio Result:</span>{" "}
-          {softFormat(audioResult)}
+          <div className="font-semibold mb-1">Audio Result:</div>
+
+          {/* editable transcript textarea */}
+          <textarea
+            ref={transcriptRef}
+            value={audioResult}
+            onChange={(e) => setAudioResult(e.target.value)}
+            className="w-full min-h-[120px] max-h-[600px] overflow-y-auto resize-none rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
+            style={{
+              WebkitAppRegion: "no-drag",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+              lineHeight: "1.4"
+            } as React.CSSProperties}
+          />
 
           {/* Copy transcript button */}
           <div className="mt-3 flex justify-end">
