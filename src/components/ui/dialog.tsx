@@ -33,6 +33,7 @@ const DialogContent = React.forwardRef<
         "bg-black/60 p-4 rounded-lg shadow-lg",
         className
       )}
+      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       {...props}
     >
       {children}

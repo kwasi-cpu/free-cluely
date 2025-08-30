@@ -341,7 +341,7 @@ const Debug: React.FC<DebugProps> = ({ isProcessing, setIsProcessing }) => {
   }
 
   return (
-    <div ref={contentRef} className="relative space-y-3 px-4 py-3 ">
+    <div ref={contentRef} className="relative space-y-3 px-4 py-3 " style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       <Toast
         open={toastOpen}
         onOpenChange={setToastOpen}
@@ -353,7 +353,7 @@ const Debug: React.FC<DebugProps> = ({ isProcessing, setIsProcessing }) => {
       </Toast>
 
       {/* Conditionally render the screenshot queue */}
-      <div className="bg-transparent w-fit">
+      <div className="bg-transparent w-fit" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         <div className="pb-3">
           <div className="space-y-3 w-fit">
             <ScreenshotQueue
@@ -372,7 +372,7 @@ const Debug: React.FC<DebugProps> = ({ isProcessing, setIsProcessing }) => {
       />
 
       {/* Main Content */}
-      <div className="w-full text-sm text-black bg-black/60 rounded-md">
+      <div className="w-full text-sm text-black bg-black/60 rounded-md" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         <div className="rounded-lg overflow-hidden">
           <div className="px-4 py-3 space-y-4">
             {/* Thoughts Section */}

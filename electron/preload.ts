@@ -35,6 +35,8 @@ interface ElectronAPI {
   analyzeImageFile: (path: string) => Promise<void>
   quitApp: () => Promise<void>
   invoke: (channel: string, ...args: any[]) => Promise<any>
+  // New: shrink overlay to its minimum height (40 px)
+  minimizeOverlay: () => Promise<void>
 }
 
 export const PROCESSING_EVENTS = {
@@ -171,5 +173,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   analyzeAudioFile: (path: string) => ipcRenderer.invoke("analyze-audio-file", path),
   analyzeImageFile: (path: string) => ipcRenderer.invoke("analyze-image-file", path),
   quitApp: () => ipcRenderer.invoke("quit-app"),
+  minimizeOverlay: () => ipcRenderer.invoke("minimize-overlay"),
   invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args)
 } as ElectronAPI)
+// Expose overlay API for click–through functionality
+contextBridge.exposeInMainWorld("overlay", {
+  enableClick: () => ipcRenderer.send("overlay:enable-click"),
+  disableClick: () => ipcRenderer.send("overlay:disable-click")
+});

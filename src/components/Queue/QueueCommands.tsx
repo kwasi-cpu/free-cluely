@@ -2,6 +2,17 @@ import React, { useState, useEffect, useRef } from "react"
 import { IoLogOutOutline } from "react-icons/io5"
 import { Dialog, DialogContent, DialogClose } from "../ui/dialog"
 
+// Helper to make assistant-like, soft-formatted text (same rules as Ask-a-question)
+function softFormat(text: string) {
+  // strip **bold**
+  let t = text.replace(/\*\*([^*]+)\*\*/g, "$1")
+  // turn markdown bullets into real bullets
+  t = t.replace(/^\s*[-•]\s+/gm, "• ")
+  // collapse triple newlines
+  t = t.replace(/\n{3,}/g, "\n\n")
+  return t
+}
+
 interface QueueCommandsProps {
   onTooltipVisibilityChange: (visible: boolean, height: number) => void
   screenshots: Array<{ path: string; preview: string }>
@@ -19,6 +30,54 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null)
   const [audioResult, setAudioResult] = useState<string | null>(null)
   const chunks = useRef<Blob[]>([])
+  const [isPaused, setIsPaused] = useState(false)
+  const [copiedTranscript, setCopiedTranscript] = useState(false)
+  /* ---------- settings → template editor state ---------- */
+  const [rightPanelMode, setRightPanelMode] = useState<null | "intake" | "followup">(null)
+  const [instructionsText, setInstructionsText] = useState("")
+  const [templateText, setTemplateText] = useState("")
+
+  /* ---------- template persistence ---------- */
+  const STORAGE_KEYS = {
+    intake: {
+      instructions: "template:intake:instructions",
+      template: "template:intake:body"
+    },
+    followup: {
+      instructions: "template:followup:instructions",
+      template: "template:followup:body"
+    }
+  } as const
+
+  const handleSaveTemplate = () => {
+    if (!rightPanelMode) return
+    const k = STORAGE_KEYS[rightPanelMode]
+    try {
+      localStorage.setItem(k.instructions, instructionsText)
+      localStorage.setItem(k.template, templateText)
+    } catch {
+      /* ignore quota / private-mode errors */
+    }
+  }
+
+  const handleLoadTemplate = () => {
+    if (!rightPanelMode) return
+    const k = STORAGE_KEYS[rightPanelMode]
+    try {
+      setInstructionsText(localStorage.getItem(k.instructions) || "")
+      setTemplateText(localStorage.getItem(k.template) || "")
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /* auto-load whenever a mode becomes active */
+  useEffect(() => {
+    if (!rightPanelMode) return
+    handleLoadTemplate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rightPanelMode])
+
   // Remove all chat-related state, handlers, and the Dialog overlay from this file.
 
   useEffect(() => {
@@ -27,6 +86,11 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       tooltipHeight = tooltipRef.current.offsetHeight + 10
     }
     onTooltipVisibilityChange(isTooltipVisible, tooltipHeight)
+  }, [isTooltipVisible])
+
+  // auto-close right panel when gear panel closes
+  useEffect(() => {
+    if (!isTooltipVisible) setRightPanelMode(null)
   }, [isTooltipVisible])
 
   const handleMouseEnter = () => {
@@ -62,6 +126,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         setMediaRecorder(recorder)
         recorder.start()
         setIsRecording(true)
+        setIsPaused(false)
       } catch (err) {
         setAudioResult('Could not start recording.')
       }
@@ -70,25 +135,61 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       mediaRecorder?.stop()
       setIsRecording(false)
       setMediaRecorder(null)
+      setIsPaused(false)
+    }
+  }
+
+  const handlePauseToggle = () => {
+    if (!mediaRecorder) return
+    if (mediaRecorder.state === 'recording') {
+      mediaRecorder.pause()
+      setIsPaused(true)
+    } else if (mediaRecorder.state === 'paused') {
+      mediaRecorder.resume()
+      setIsPaused(false)
+    }
+  }
+
+  /* ---------- copy transcript ---------- */
+  const handleCopyTranscript = async () => {
+    if (!audioResult) return
+    try {
+      // Copy a cleaned-up version so no markdown markers appear when pasted
+      await navigator.clipboard.writeText(softFormat(audioResult))
+      setCopiedTranscript(true)
+      setTimeout(() => setCopiedTranscript(false), 1200)
+    } catch (_) {
+      /* ignore clipboard errors silently */
     }
   }
 
   // Remove handleChatSend function
 
   return (
-    <div className="w-fit">
-      <div className="text-xs text-white/90 liquid-glass-bar py-1 px-4 flex items-center justify-center gap-4 draggable-area">
+    <div className="w-full" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
+      <div
+        className="text-xs text-white/90 liquid-glass-bar py-1 px-2 flex items-center justify-between gap-2 draggable-area"
+        style={
+          {
+            WebkitAppRegion: "drag",
+            overflow: "visible",
+            zIndex: 1500
+          } as React.CSSProperties
+        }
+      >
+        {/* scrollable container so items never clip  */}
+        <div className="w-full flex items-center gap-2 overflow-x-auto">
         {/* Show/Hide */}
         <div className="flex items-center gap-2">
-          <span className="text-[11px] leading-none">Show/Hide</span>
-          <div className="flex gap-1">
-            <button className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-1.5 py-1 text-[11px] leading-none text-white/70">
-              ⌘
-            </button>
-            <button className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-1.5 py-1 text-[11px] leading-none text-white/70">
-              B
-            </button>
-          </div>
+          <button
+            className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/70"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            type="button"
+            onClick={() => window.electronAPI.minimizeOverlay?.()}
+          >
+            Hide
+          </button>
+          {/* (⌘ B shortcut buttons removed per request) */}
         </div>
 
         {/* Screenshot */}
@@ -99,12 +200,12 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-[11px] leading-none">Solve</span>
             <div className="flex gap-1">
-              <button className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-1.5 py-1 text-[11px] leading-none text-white/70">
-                ⌘
-              </button>
-              <button className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-1.5 py-1 text-[11px] leading-none text-white/70">
-                ↵
-              </button>
+                          <button className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-1.5 py-1 text-[11px] leading-none text-white/70" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+              ⌘
+            </button>
+            <button className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-1.5 py-1 text-[11px] leading-none text-white/70" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+              ↵
+            </button>
             </div>
           </div>
         )}
@@ -112,16 +213,30 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         {/* Voice Recording Button */}
         <div className="flex items-center gap-2">
           <button
-            className={`bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/70 flex items-center gap-1 ${isRecording ? 'bg-red-500/70 hover:bg-red-500/90' : ''}`}
+            className={`bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/70 flex items-center gap-1 ${isRecording && isPaused ? 'bg-red-500/70 hover:bg-red-500/90' : ''}`}
             onClick={handleRecordClick}
             type="button"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
             {isRecording ? (
-              <span className="animate-pulse">● Stop Recording</span>
+              <span className={`${isPaused ? '' : 'animate-pulse'} whitespace-nowrap`}>Done</span>
             ) : (
-              <span>🎤 Record Voice</span>
+              <span className="whitespace-nowrap">New session</span>
             )}
           </button>
+
+          {isRecording && (
+            <button
+              type="button"
+              onClick={handlePauseToggle}
+              disabled={!mediaRecorder}
+              className={`bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/70 ${isPaused ? 'opacity-90' : ''}`}
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+              aria-label={isPaused ? 'Resume' : 'Pause'}
+            >
+              {isPaused ? '▶' : '⏸'}
+            </button>
+          )}
         </div>
 
         {/* Chat Button */}
@@ -130,8 +245,9 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
             className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/70 flex items-center gap-1"
             onClick={onChatToggle}
             type="button"
+            style={{ WebkitAppRegion: 'no-drag', fontFamily: '"Times New Roman", Times, serif' } as React.CSSProperties}
           >
-            💬 Chat
+            T&nbsp;Ask&nbsp;question
           </button>
         </div>
 
@@ -141,82 +257,41 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         {/* Question mark with tooltip */}
         <div
           className="relative inline-block"
-          onMouseEnter={handleMouseEnter}
-          onMouseLeave={handleMouseLeave}
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <div className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-sm transition-colors flex items-center justify-center cursor-help z-10">
-            <span className="text-xs text-white/70">?</span>
+          <div
+            className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-sm transition-colors flex items-center justify-center cursor-pointer z-10"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            onClick={() => {
+              console.log("[?] clicked");
+              try {
+                (window as any).overlay?.enableClick?.();
+              } catch {}
+              setIsTooltipVisible(v => {
+                const next = !v;
+                if (!next) return next;
+                // scroll into view on next tick so the element exists
+                setTimeout(() => {
+                  tooltipRef.current?.scrollIntoView({ block: "nearest" });
+                }, 0);
+                return next;
+              });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                setIsTooltipVisible(v => !v)
+              }
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            title="Settings"
+            role="button"
+            tabIndex={0}
+          >
+            <span className="text-sm text-white/70">⚙️</span>
           </div>
 
           {/* Tooltip Content */}
-          {isTooltipVisible && (
-            <div
-              ref={tooltipRef}
-              className="absolute top-full right-0 mt-2 w-80"
-            >
-              <div className="p-3 text-xs bg-black/80 backdrop-blur-md rounded-lg border border-white/10 text-white/90 shadow-lg">
-                <div className="space-y-4">
-                  <h3 className="font-medium truncate">Keyboard Shortcuts</h3>
-                  <div className="space-y-3">
-                    {/* Toggle Command */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="truncate">Toggle Window</span>
-                        <div className="flex gap-1 flex-shrink-0">
-                          <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                            ⌘
-                          </span>
-                          <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                            B
-                          </span>
-                        </div>
-                      </div>
-                      <p className="text-[10px] leading-relaxed text-white/70 truncate">
-                        Show or hide this window.
-                      </p>
-                    </div>
-                    {/* Screenshot Command */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="truncate">Take Screenshot</span>
-                        <div className="flex gap-1 flex-shrink-0">
-                          <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                            ⌘
-                          </span>
-                          <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                            H
-                          </span>
-                        </div>
-                      </div>
-                      <p className="text-[10px] leading-relaxed text-white/70 truncate">
-                        Take a screenshot of the problem description. The tool
-                        will extract and analyze the problem. The 5 latest
-                        screenshots are saved.
-                      </p>
-                    </div>
-
-                    {/* Solve Command */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="truncate">Solve Problem</span>
-                        <div className="flex gap-1 flex-shrink-0">
-                          <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                            ⌘
-                          </span>
-                          <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                            ↵
-                          </span>
-                        </div>
-                      </div>
-                      <p className="text-[10px] leading-relaxed text-white/70 truncate">
-                        Generate a solution based on the current problem.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Separator */}
@@ -227,14 +302,220 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           className="text-red-500/70 hover:text-red-500/90 transition-colors hover:cursor-pointer"
           title="Sign Out"
           onClick={() => window.electronAPI.quitApp()}
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           <IoLogOutOutline className="w-4 h-4" />
         </button>
+        </div>{/* end scroll wrapper */}
       </div>
+
+      {/* ---------- Settings panel (gear) ---------- */}
+      {isTooltipVisible && (
+        <div
+          ref={tooltipRef}
+          className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs border border-white/18 backdrop-blur-md relative"
+          style={{ whiteSpace: "normal", lineHeight: "1.4" }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Conditional rendering: settings or template editor */}
+          {rightPanelMode === null ? (
+            /* Settings panel */
+            <div className="space-y-4">
+              {/* Templates section */}
+              <div className="space-y-2">
+                <h3 className="font-medium">Templates</h3>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("intake")}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors text-left"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    Edit Intake Template
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("followup")}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors text-left"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    Edit follow up appt template
+                  </button>
+                </div>
+              </div>
+
+              {/* Keyboard shortcuts section */}
+              <h3 className="font-medium">Keyboard Shortcuts</h3>
+              <div className="space-y-3">
+                {/* Toggle Window */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span>Toggle Window</span>
+                    <div className="flex gap-1">
+                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                        ⌘
+                      </span>
+                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                        B
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-white/70">
+                    Show or hide this window.
+                  </p>
+                </div>
+
+                {/* Screenshot */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span>Take Screenshot</span>
+                    <div className="flex gap-1">
+                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                        ⌘
+                      </span>
+                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                        H
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-white/70">
+                    Capture and process the problem.
+                  </p>
+                </div>
+
+                {/* Solve Problem */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span>Solve Problem</span>
+                    <div className="flex gap-1">
+                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                        ⌘
+                      </span>
+                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                        ↵
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-white/70">
+                    Generate a solution.
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Template editor panel */
+            <div>
+              <div className="mb-2 text-white/80 font-medium text-[12px]">
+                {rightPanelMode === "intake"
+                  ? "Intake Template"
+                  : "Follow-up Appt Template"}
+              </div>
+              {/* Save / Load actions with Back button */}
+              <div className="mb-2 flex gap-2 justify-between">
+                <button
+                  type="button"
+                  onClick={() => setRightPanelMode(null)}
+                  className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                  style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                >
+                  Back
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleLoadTemplate}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    Load
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveTemplate}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-3">
+                <div>
+                  <div className="text-[11px] text-white/70 mb-1">
+                    Add instructions
+                  </div>
+                  <textarea
+                    value={instructionsText}
+                    onChange={(e) => setInstructionsText(e.target.value)}
+                    className="w-full min-h-[80px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
+                    placeholder="Optional guidance for how to use this template…"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  />
+                </div>
+                <div>
+                  <div className="text-[11px] text-white/70 mb-1">
+                    Template
+                  </div>
+                  <textarea
+                    value={templateText}
+                    onChange={(e) => setTemplateText(e.target.value)}
+                    className="w-full min-h-[140px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
+                    placeholder="Write the template here…"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Audio Result Display */}
       {audioResult && (
-        <div className="mt-2 p-2 bg-white/10 rounded text-white text-xs max-w-md">
-          <span className="font-semibold">Audio Result:</span> {audioResult}
+        <div
+          className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs max-w-md border border-white/18 backdrop-blur-md relative"
+          style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: "1.4" }}
+        >
+          {/* in-content minimize (✕) */}
+          <button
+            onClick={() => window.electronAPI.minimizeOverlay?.()}
+            title="Minimize"
+            className="interactive"
+            style={{
+              position: 'absolute',
+              top: 6,
+              right: 6,
+              width: 18,
+              height: 18,
+              lineHeight: '16px',
+              fontSize: 11,
+              textAlign: 'center',
+              cursor: 'pointer',
+              background: 'rgba(0,0,0,0.6)',
+              border: '1px solid rgba(255,255,255,0.25)',
+              boxShadow: '0 1px 2px rgba(0,0,0,0.5)',
+              color: '#fff',
+              borderRadius: 4,
+              zIndex: 1200
+            }}
+          >
+            ✕
+          </button>
+          <span className="font-semibold">Audio Result:</span>{" "}
+          {softFormat(audioResult)}
+
+          {/* Copy transcript button */}
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={handleCopyTranscript}
+              className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none backdrop-blur-sm transition-colors"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
+              {copiedTranscript ? "Copied" : "Copy"}
+            </button>
+          </div>
+
         </div>
       )}
       {/* Chat Dialog Overlay */}

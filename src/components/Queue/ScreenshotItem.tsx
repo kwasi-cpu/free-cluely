@@ -28,6 +28,7 @@ const ScreenshotItem: React.FC<ScreenshotItemProps> = ({
     <>
       <div
         className={`border border-white relative ${isLoading ? "" : "group"}`}
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <div className="w-full h-full relative">
           {isLoading && (

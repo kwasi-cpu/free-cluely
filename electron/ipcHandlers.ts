@@ -105,7 +105,14 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   ipcMain.handle("gemini-chat", async (event, message: string) => {
     try {
+      // debug: trace inbound chat request
+      console.log("[ipc] gemini-chat invoked with:", message)
       const result = await appState.processingHelper.getLLMHelper().chatWithGemini(message);
+      // debug: trace outbound chat response
+      console.log(
+        "[ipc] gemini-chat response length:",
+        typeof result === "string" ? result.length : -1
+      )
       return result;
     } catch (error: any) {
       console.error("Error in gemini-chat handler:", error);
@@ -136,5 +143,10 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   ipcMain.handle("center-and-show-window", async () => {
     appState.centerAndShowWindow()
+  })
+
+  // Minimize overlay to its minimum height (40 px)
+  ipcMain.handle("minimize-overlay", async () => {
+    appState.minimizeOverlay()
   })
 }

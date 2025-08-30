@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react"
 import Solutions from "./_pages/Solutions"
 import { QueryClient, QueryClientProvider } from "react-query"
 
+console.log("[overlay] App.tsx file loaded");
+
 declare global {
   interface Window {
     electronAPI: {
@@ -49,6 +51,7 @@ declare global {
       moveWindowDown: () => Promise<void>
       quitApp: () => Promise<void>
       invoke: (channel: string, ...args: any[]) => Promise<any>
+      minimizeOverlay?: () => Promise<void>
     }
   }
 }
@@ -63,6 +66,7 @@ const queryClient = new QueryClient({
 })
 
 const App: React.FC = () => {
+  console.log("[overlay] App component rendering");
   const [view, setView] = useState<"queue" | "solutions" | "debug">("queue")
   const containerRef = useRef<HTMLDivElement>(null)
 
@@ -88,7 +92,10 @@ const App: React.FC = () => {
     const updateHeight = () => {
       if (!containerRef.current) return
       const height = containerRef.current.scrollHeight
-      const width = containerRef.current.scrollWidth
+      // Clamp width so the overlay never expands horizontally.
+      // We always report the fixed panel width (350 px) regardless
+      // of the content’s natural scroll width.
+      const width = 350
       window.electronAPI?.updateContentDimensions({ width, height })
     }
 
@@ -155,8 +162,37 @@ const App: React.FC = () => {
     return () => cleanupFunctions.forEach((cleanup) => cleanup())
   }, [])
 
+  // Simplified approach - always keep window interactive
+  useEffect(() => {
+    console.log("[overlay] App component mounted");
+    
+    // Always keep the window interactive for dragging
+    console.log("[overlay] Keeping window interactive for dragging");
+    try {
+      window.overlay?.enableClick?.();
+    } catch (e) {
+      console.error("[overlay] Failed to enable clicks:", e);
+    }
+
+  }, []);
+
   return (
-    <div ref={containerRef} className="min-h-0">
+    <div 
+      ref={containerRef} 
+      className="min-h-0"
+      style={{ 
+        display: 'inline-flex',
+        width: 350,
+        maxWidth: 350,
+        minWidth: 350,
+        flexDirection: 'column',
+        overflow: 'hidden',
+        minHeight: '40px',
+        position: 'relative' // allow absolute positioned X button
+      } as React.CSSProperties}
+      data-overlay-panel="true"
+    >
+
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           {view === "queue" ? (

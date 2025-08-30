@@ -1,3 +1,9 @@
+import dotenv from "dotenv"
+import path from "path"
+// Load .env sitting one level up from the compiled dist-electron folder (or cwd during dev)
+dotenv.config({ path: path.resolve(__dirname, "..", ".env") })
+dotenv.config() // fallback lookup in current working directory
+
 import { app, BrowserWindow, Tray, Menu, nativeImage } from "electron"
 import { initializeIpcHandlers } from "./ipcHandlers"
 import { WindowHelper } from "./WindowHelper"
@@ -180,6 +186,14 @@ export class AppState {
 
   public centerAndShowWindow(): void {
     this.windowHelper.centerAndShowWindow()
+  }
+
+  /**
+   * Shrink the overlay to its configured minimum height (40 px),
+   * keeping its current x / y / width.  Delegates to WindowHelper.
+   */
+  public minimizeOverlay(): void {
+    this.windowHelper.minimizeToMinHeight()
   }
 
   public createTray(): void {

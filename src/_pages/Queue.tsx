@@ -10,6 +10,17 @@ import {
 } from "../components/ui/toast"
 import QueueCommands from "../components/Queue/QueueCommands"
 
+// Helper function to soft-format assistant output
+function softFormat(text: string) {
+  // strip bold markers
+  let t = text.replace(/\*\*([^*]+)\*\*/g, '$1');
+  // replace markdown bullets at line starts with •
+  t = t.replace(/^\s*[-•]\s+/gm, '• ');
+  // collapse triple newlines to double
+  t = t.replace(/\n{3,}/g, '\n\n');
+  return t;
+}
+
 interface QueueProps {
   setView: React.Dispatch<React.SetStateAction<"queue" | "solutions" | "debug">>
 }
@@ -84,14 +95,54 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
   const handleChatSend = async () => {
     if (!chatInput.trim()) return
-    setChatMessages((msgs) => [...msgs, { role: "user", text: chatInput }])
+    // Start fresh for each user question: clear previous chat history
+    setChatMessages([{ role: "user", text: chatInput }])
     setChatLoading(true)
     setChatInput("")
     try {
-      const response = await window.electronAPI.invoke("gemini-chat", chatInput)
-      setChatMessages((msgs) => [...msgs, { role: "gemini", text: response }])
+      // Make sure the panel stays open even if it was closed meanwhile
+      setIsChatOpen(true)
+
+      const raw = await window.electronAPI.invoke("gemini-chat", chatInput)
+      console.log("[Queue] gemini-chat response:", raw)
+
+      // Gemini should return a string, but stringify defensively
+      const response =
+        typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)
+
+      setChatMessages((msgs) => [
+        ...msgs,
+        { role: "gemini", text: response }
+      ])
     } catch (err) {
       setChatMessages((msgs) => [...msgs, { role: "gemini", text: "Error: " + String(err) }])
+    } finally {
+      setChatLoading(false)
+      chatInputRef.current?.focus()
+    }
+  }
+
+  /* ---------- "Say more" helper --------- */
+  const handleSayMore = async () => {
+    // Find last assistant reply
+    const lastGemini = [...chatMessages].reverse().find(m => m.role === "gemini")
+    if (!lastGemini) return
+
+    setChatLoading(true)
+    try {
+      const prompt =
+        `Please expand on this answer with more detail, examples, and actionable steps. ` +
+        `Keep it concise and useful.\n\nAnswer to expand:\n${lastGemini.text}`
+
+      const raw = await window.electronAPI.invoke("gemini-chat", prompt)
+      const response = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)
+
+      setChatMessages(msgs => [...msgs, { role: "gemini", text: response }])
+    } catch (err) {
+      setChatMessages(msgs => [
+        ...msgs,
+        { role: "gemini", text: "Error: " + String(err) }
+      ])
     } finally {
       setChatLoading(false)
       chatInputRef.current?.focus()
@@ -102,7 +153,8 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     const updateDimensions = () => {
       if (contentRef.current) {
         let contentHeight = contentRef.current.scrollHeight
-        const contentWidth = contentRef.current.scrollWidth
+        // Always clamp width so the overlay never expands horizontally.
+        const contentWidth = 350
         if (isTooltipVisible) {
           contentHeight += tooltipHeight
         }
@@ -179,7 +231,11 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
   }
 
   const handleChatToggle = () => {
-    setIsChatOpen(!isChatOpen)
+    setIsChatOpen((prev) => {
+      const next = !prev
+      console.log("[Queue] Chat toggled. isChatOpen =", next)
+      return next
+    })
   }
 
 
@@ -194,7 +250,13 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
       className="select-none"
     >
       <div className="bg-transparent w-full">
-        <div className="px-2 py-1">
+        <div
+          className="px-2 py-1"
+          ref={contentRef}
+          style={{
+            paddingBottom: isTooltipVisible ? Math.max(tooltipHeight, 0) : 0
+          }}
+        >
           <Toast
             open={toastOpen}
             onOpenChange={setToastOpen}
@@ -213,33 +275,145 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
           </div>
           {/* Conditional Chat Interface */}
           {isChatOpen && (
-            <div className="mt-4 w-full mx-auto liquid-glass chat-container p-4 flex flex-col">
-            <div className="flex-1 overflow-y-auto mb-3 p-3 rounded-lg bg-white/10 backdrop-blur-md max-h-64 min-h-[120px] glass-content border border-white/20 shadow-lg">
-              {chatMessages.length === 0 ? (
-                <div className="text-sm text-gray-600 text-center mt-8">
-                  💬 Chat with Gemini 2.5 Flash
-                  <br />
-                  <span className="text-xs text-gray-500">Take a screenshot (Cmd+H) for automatic analysis</span>
-                </div>
-              ) : (
-                chatMessages.map((msg, idx) => (
-                  <div
-                    key={idx}
-                    className={`w-full flex ${msg.role === "user" ? "justify-end" : "justify-start"} mb-3`}
+            chatMessages.length === 0 ? (
+              /* ------------- EMPTY STATE: only input form ------------- */
+              <div
+                className="mt-4 w-full mx-auto liquid-glass chat-container p-4 flex flex-col relative"
+                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+              >
+                {/* in-content minimize (✕) */}
+                <button
+                  onClick={() => window.electronAPI.minimizeOverlay?.()}
+                  title="Minimize"
+                  className="interactive"
+                  style={{
+                    position: 'absolute',
+                    top: 6,
+                    right: 6,
+                    width: 18,
+                    height: 18,
+                    lineHeight: '16px',
+                    fontSize: 11,
+                    textAlign: 'center',
+                    cursor: 'pointer',
+                    background: 'rgba(0,0,0,0.6)',
+                    border: '1px solid rgba(255,255,255,0.25)',
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.5)',
+                    color: '#fff',
+                    borderRadius: 4,
+                    zIndex: 1200
+                  } as React.CSSProperties}
+                >
+                  ✕
+                </button>
+                <form
+                  className="flex gap-2 items-center glass-content"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    handleChatSend()
+                  }}
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                >
+                  <input
+                    ref={chatInputRef}
+                    className="flex-1 rounded-lg px-3 py-2 bg-white/25 backdrop-blur-md text-gray-800 placeholder-gray-500 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400/60 border border-white/40 shadow-lg transition-all duration-200"
+                    placeholder="Type your message..."
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    disabled={chatLoading}
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="p-2 rounded-lg bg-gray-600/80 hover:bg-gray-700/80 border border-gray-500/60 flex items-center justify-center transition-all duration-200 backdrop-blur-sm shadow-lg disabled:opacity-50"
+                    disabled={chatLoading || !chatInput.trim()}
+                    tabIndex={-1}
+                    aria-label="Send"
                   >
-                    <div
-                      className={`max-w-[80%] px-3 py-1.5 rounded-xl text-xs shadow-md backdrop-blur-sm border ${
-                        msg.role === "user" 
-                          ? "bg-gray-700/80 text-gray-100 ml-12 border-gray-600/40" 
-                          : "bg-white/85 text-gray-700 mr-12 border-gray-200/50"
-                      }`}
-                      style={{ wordBreak: "break-word", lineHeight: "1.4" }}
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth={2}
+                      stroke="white"
+                      className="w-4 h-4"
                     >
-                      {msg.text}
-                    </div>
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M4.5 19.5l15-7.5-15-7.5v6l10 1.5-10 1.5v6z"
+                      />
+                    </svg>
+                  </button>
+                </form>
+              </div>
+            ) : (
+              /* ------------- FULL CHAT (history + input) ------------- */
+              <div className="mt-4 w-full mx-auto liquid-glass chat-container p-4 flex flex-col relative" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+            {/* in-content minimize (✕) */}
+            <button
+              onClick={() => window.electronAPI.minimizeOverlay?.()}
+              title="Minimize"
+              className="interactive"
+              style={{
+                position: 'absolute',
+                top: 6,
+                right: 6,
+                width: 18,
+                height: 18,
+                lineHeight: '16px',
+                fontSize: 11,
+                textAlign: 'center',
+                cursor: 'pointer',
+                background: 'rgba(0,0,0,0.6)',
+                border: '1px solid rgba(255,255,255,0.25)',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.5)',
+                color: '#fff',
+                borderRadius: 4,
+                zIndex: 1200
+              } as React.CSSProperties}
+            >
+              ✕
+            </button>
+            <div className="flex-1 overflow-y-auto mb-3 p-3 rounded-lg bg-white/10 backdrop-blur-md max-h-64 min-h-[120px] glass-content border border-white/20 shadow-lg">
+              {chatMessages.map((msg, idx) => (
+                <div
+                  key={idx}
+                  className={`w-full flex ${
+                    msg.role === "user" ? "justify-end" : "justify-start"
+                  } mb-3`}
+                >
+                  <div
+                    className={`max-w-[80%] px-3 py-1.5 rounded-xl text-xs shadow-md backdrop-blur-sm border ${
+                      msg.role === "user"
+                        ? "bg-gray-700/80 text-gray-100 ml-12 border-gray-600/40"
+                        : "bg-gray-800/85 text-white mr-12 border-gray-700/50"
+                    }`}
+                    style={msg.role === "gemini" ? 
+                      { whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: '1.4' } : 
+                      { wordBreak: "break-word", lineHeight: "1.4" }
+                    }
+                  >
+                    {msg.role === "gemini" ? softFormat(msg.text) : msg.text}
                   </div>
-                ))
-              )}
+                </div>
+              ))}
+
+
+            {/* ---------- "Say more" button ---------- */}
+            {!chatLoading && chatMessages.some(m => m.role === "gemini") && (
+              <div className="flex justify-start mb-3">
+                <button
+                  type="button"
+                  onClick={handleSayMore}
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  className="px-3 py-1.5 rounded-md text-xs bg-white/10 hover:bg-white/20 backdrop-blur-sm border border-white/20 text-white/80 shadow-md transition-colors"
+                >
+                  Say more
+                </button>
+              </div>
+            )}
+
               {chatLoading && (
                 <div className="flex justify-start mb-3">
                   <div className="bg-white/85 text-gray-600 px-3 py-1.5 rounded-xl text-xs backdrop-blur-sm border border-gray-200/50 shadow-md mr-12">
@@ -259,6 +433,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                 e.preventDefault();
                 handleChatSend();
               }}
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             >
               <input
                 ref={chatInputRef}
@@ -267,6 +442,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                 value={chatInput}
                 onChange={e => setChatInput(e.target.value)}
                 disabled={chatLoading}
+                autoFocus
               />
               <button
                 type="submit"
@@ -281,6 +457,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
               </button>
             </form>
           </div>
+            )
           )}
         </div>
       </div>

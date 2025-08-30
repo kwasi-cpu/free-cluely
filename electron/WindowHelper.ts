@@ -1,13 +1,12 @@
-
-import { BrowserWindow, screen } from "electron"
+import { BrowserWindow, screen, ipcMain } from "electron";
 import { AppState } from "main"
 import path from "node:path"
 
 const isDev = process.env.NODE_ENV === "development"
 
-const startUrl = isDev
-  ? "http://localhost:5180"
-  : `file://${path.join(__dirname, "../dist/index.html")}`
+// Dev server (Vite) runs on 5173; fallback is the built file.
+const fileUrl = `file://${path.join(__dirname, "../dist/index.html")}`
+const startUrl = isDev ? "http://localhost:5173" : fileUrl
 
 export class WindowHelper {
   private mainWindow: BrowserWindow | null = null
@@ -22,6 +21,9 @@ export class WindowHelper {
   private step: number = 0
   private currentX: number = 0
   private currentY: number = 0
+
+  // Track mouse ignoring state
+  private _ignoringMouse: boolean = true
 
   constructor(appState: AppState) {
     this.appState = appState
@@ -43,20 +45,21 @@ export class WindowHelper {
     )
 
     // Ensure width doesn't exceed max allowed width and height is reasonable
-    const newWidth = Math.min(width + 32, maxAllowedWidth)
+    // Removed +32 padding to make window exactly match content size
+    const newWidth = Math.min(Math.ceil(width), maxAllowedWidth)
     const newHeight = Math.ceil(height)
 
     // Center the window horizontally if it would go off screen
     const maxX = workArea.width - newWidth
     const newX = Math.min(Math.max(currentX, 0), maxX)
 
-    // Update window bounds
-    this.mainWindow.setBounds({
+    // Update window content bounds with animation on macOS
+    this.mainWindow.setContentBounds({
       x: newX,
       y: currentY,
       width: newWidth,
       height: newHeight
-    })
+    }, process.platform === 'darwin')
 
     // Update internal state
     this.windowPosition = { x: newX, y: currentY }
@@ -77,7 +80,8 @@ export class WindowHelper {
       width: 400,
       height: 600,
       minWidth: 300,
-      minHeight: 200,
+      // Allow the overlay to shrink well below 200 px
+      minHeight: 40,
       webPreferences: {
         nodeIntegration: true,
         contextIsolation: true,
@@ -93,14 +97,23 @@ export class WindowHelper {
       focusable: true,
       resizable: true,
       movable: true,
+      useContentSize: true, // Added to make window bounds match content exactly
       x: 100, // Start at a visible position
       y: 100
     }
+this.mainWindow = new BrowserWindow(windowSettings);
 
-    this.mainWindow = new BrowserWindow(windowSettings)
-    // this.mainWindow.webContents.openDevTools()
-    this.mainWindow.setContentProtection(true)
+// (dev convenience) avoid duplicate listeners on hot reload
+ipcMain.removeAllListeners("overlay:enable-click");
+ipcMain.removeAllListeners("overlay:disable-click");
 
+// force open DevTools on launch
+this.mainWindow.webContents.openDevTools({ mode: "detach" });
+this.mainWindow.setContentProtection(true)
+
+// Start in pass-through mode by default
+this.mainWindow.setIgnoreMouseEvents(true, { forward: true });
+this._ignoringMouse = true;
     if (process.platform === "darwin") {
       this.mainWindow.setVisibleOnAllWorkspaces(true, {
         visibleOnFullScreen: true
@@ -118,8 +131,21 @@ export class WindowHelper {
     this.mainWindow.setSkipTaskbar(true)
     this.mainWindow.setAlwaysOnTop(true)
 
+    // Try dev server first (if in dev); fall back to local file on failure.
     this.mainWindow.loadURL(startUrl).catch((err) => {
-      console.error("Failed to load URL:", err)
+      console.error("Initial load failed, falling back to file URL:", err)
+      this.mainWindow?.loadURL(fileUrl).catch((e) =>
+        console.error("Fallback load failed:", e)
+      )
+    })
+
+    // If dev server responds 404 / fails after navigation has begun.
+    this.mainWindow.webContents.once("did-fail-load", () => {
+      if (!this.mainWindow?.isDestroyed()) {
+        this.mainWindow
+          .loadURL(fileUrl)
+          .catch((e) => console.error("Fallback load failed:", e))
+      }
     })
 
     // Show window after loading URL and center it
@@ -141,6 +167,7 @@ export class WindowHelper {
     this.currentY = bounds.y
 
     this.setupWindowListeners()
+    this.setupIpcHandlers()
     this.isWindowVisible = true
   }
 
@@ -168,6 +195,23 @@ export class WindowHelper {
       this.isWindowVisible = false
       this.windowPosition = null
       this.windowSize = null
+    })
+  }
+
+  private setupIpcHandlers(): void {
+    // Click-through functionality handlers
+    ipcMain.on("overlay:enable-click", () => {
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.mainWindow.setIgnoreMouseEvents(false)
+        this._ignoringMouse = false
+      }
+    })
+
+    ipcMain.on("overlay:disable-click", () => {
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.mainWindow.setIgnoreMouseEvents(true, { forward: true })
+        this._ignoringMouse = true
+      }
     })
   }
 
@@ -340,5 +384,54 @@ export class WindowHelper {
       Math.round(this.currentX),
       Math.round(this.currentY)
     )
+  }
+
+  /**
+   * Shrinks the overlay to its minimum height (40 px) while
+   * keeping the current x, y, and width. Useful for a “minimize”
+   * affordance from the renderer (e.g., an ✕ button).
+   */
+  public minimizeToMinHeight(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+
+    // Prefer content bounds (ignores window frame), fall back to full bounds.
+    const bounds = (this.mainWindow as any).getContentBounds
+      ? (this.mainWindow as BrowserWindow).getContentBounds()
+      : this.mainWindow.getBounds()
+
+    const newBounds = {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: 40
+    }
+
+    // Apply bounds (animate on macOS for smoother UX)
+    this.mainWindow.setContentBounds(
+      newBounds,
+      process.platform === "darwin"
+    )
+
+    // Update cached size
+    this.windowSize = { width: newBounds.width, height: 40 }
+  }
+
+  // Click-through functionality methods
+  public enableClickThrough(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    this.mainWindow.setIgnoreMouseEvents(true, { forward: true })
+    this._ignoringMouse = true
+  }
+
+  public disableClickThrough(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    this.mainWindow.setIgnoreMouseEvents(false)
+    this._ignoringMouse = false
+  }
+
+  public toggleClickThrough(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    this._ignoringMouse = !this._ignoringMouse
+    this.mainWindow.setIgnoreMouseEvents(this._ignoringMouse, { forward: true })
   }
 }

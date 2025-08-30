@@ -3,8 +3,19 @@
 import { AppState } from "./main"
 import { LLMHelper } from "./LLMHelper"
 import dotenv from "dotenv"
+import path from "path"
 
-dotenv.config()
+// Load .env that sits at project root **relative to the compiled dist-electron folder**.
+// When the app runs from dist-electron, __dirname points at that folder, so we
+// climb one level up to reach the real project root where .env lives.
+const envPath = path.resolve(__dirname, "..", ".env")
+dotenv.config({ path: envPath })
+
+// Fallback: if still not set (e.g. running with `npm run dev` where cwd is the
+// project root already) attempt default lookup so local shells still work.
+if (!process.env.OPENAI_API_KEY) {
+  dotenv.config()
+}
 
 const isDev = process.env.NODE_ENV === "development"
 const isDevTest = process.env.IS_DEV_TEST === "true"
@@ -18,9 +29,9 @@ export class ProcessingHelper {
 
   constructor(appState: AppState) {
     this.appState = appState
-    const apiKey = process.env.GEMINI_API_KEY
+    const apiKey = process.env.OPENAI_API_KEY
     if (!apiKey) {
-      throw new Error("GEMINI_API_KEY not found in environment variables")
+      throw new Error("OPENAI_API_KEY not found in environment variables")
     }
     this.llmHelper = new LLMHelper(apiKey)
   }

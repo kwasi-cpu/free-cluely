@@ -50,6 +50,7 @@ const Toast = React.forwardRef<
       toastVariants[variant],
       className
     )}
+    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     {...props}
   />
 ))
