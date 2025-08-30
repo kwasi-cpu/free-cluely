@@ -131,10 +131,48 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           reader.onloadend = async () => {
             const base64Data = (reader.result as string).split(',')[1]
             try {
-              const result = await window.electronAPI.analyzeAudioFromBase64(base64Data, blob.type)
-              setAudioResult(result.text)
+              const result = await window.electronAPI.analyzeAudioFromBase64(
+                base64Data,
+                blob.type
+              )
+
+              const raw = result.text || ""
+              const patient = sessionPatientRef.current?.trim() || ""
+              const tpl = sessionTemplateRef.current
+              let finalText = raw
+
+              try {
+                if (tpl && (tpl.instructions || tpl.template)) {
+                  const prompt = `Use the following directions to structure the transcript. Only use provided info.\n\n` +
+                    `Patient: ${patient || "N/A"}\n\n` +
+                    `Directions:\n${tpl.instructions}\n\n` +
+                    `Template:\n${tpl.template}\n\n` +
+                    `Transcript:\n${raw}\n\n` +
+                    `Return only the final output.`
+
+                  const pp = await window.electronAPI.invoke("gemini-chat", prompt)
+                  finalText = typeof pp === "string" ? pp : String(pp)
+                } else if (patient) {
+                  finalText = `Patient: ${patient}\n\n${raw}`
+                }
+              } catch {
+                // fallback to raw + patient on any post-process error
+                finalText = patient ? `Patient: ${patient}\n\n${raw}` : raw
+              }
+
+              // reset session refs
+              sessionPatientRef.current = null
+              sessionTemplateRef.current = null
+              sessionTypeRef.current = null
+
+              setAudioResult(finalText)
             } catch (err) {
-              setAudioResult('Audio analysis failed.')
+              const patient = sessionPatientRef.current?.trim() || ""
+              sessionPatientRef.current = null
+              sessionTemplateRef.current = null
+              sessionTypeRef.current = null
+              const fallback = patient ? `Patient: ${patient}\n\nAudio analysis failed.` : 'Audio analysis failed.'
+              setAudioResult(fallback)
             }
           }
           reader.readAsDataURL(blob)
