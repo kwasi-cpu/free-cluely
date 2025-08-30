@@ -32,6 +32,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const chunks = useRef<Blob[]>([])
   const [isPaused, setIsPaused] = useState(false)
   const [copiedTranscript, setCopiedTranscript] = useState(false)
+  const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<null | "intake" | "followup">(null)
   const [instructionsText, setInstructionsText] = useState("")
@@ -164,6 +165,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               sessionPatientRef.current = null
               sessionTemplateRef.current = null
               sessionTypeRef.current = null
+              setIsProcessingTranscript(false)
 
               setAudioResult(finalText)
             } catch (err) {
@@ -171,6 +173,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               sessionPatientRef.current = null
               sessionTemplateRef.current = null
               sessionTypeRef.current = null
+              setIsProcessingTranscript(false)
               const fallback = patient ? `Patient: ${patient}\n\nAudio analysis failed.` : 'Audio analysis failed.'
               setAudioResult(fallback)
             }
@@ -181,11 +184,13 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         recorder.start()
         setIsRecording(true)
         setIsPaused(false)
+        setIsProcessingTranscript(false)
       } catch (err) {
         setAudioResult('Could not start recording.')
       }
     } else {
       // Stop recording
+      setIsProcessingTranscript(true)
       mediaRecorder?.stop()
       setIsRecording(false)
       setMediaRecorder(null)
@@ -285,6 +290,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           >
             {isRecording ? (
               <span className={`${isPaused ? '' : 'animate-pulse'} whitespace-nowrap`}>Done</span>
+            ) : isProcessingTranscript ? (
+              <span className="animate-pulse whitespace-nowrap">Loading...</span>
             ) : (
               <span className="whitespace-nowrap">New session</span>
             )}
