@@ -741,7 +741,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
             ref={transcriptRef}
             value={audioResult}
             onChange={(e) => setAudioResult(e.target.value)}
-            className="w-full min-h-[120px] max-h-[600px] overflow-y-auto resize-none rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
+            className="w-full h-[500px] overflow-y-auto resize-none rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
             style={{
               WebkitAppRegion: "no-drag",
               whiteSpace: "pre-wrap",
