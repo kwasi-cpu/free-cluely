@@ -36,6 +36,10 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const [rightPanelMode, setRightPanelMode] = useState<null | "intake" | "followup">(null)
   const [instructionsText, setInstructionsText] = useState("")
   const [templateText, setTemplateText] = useState("")
+  /* ---------- session-scoped refs ---------- */
+  const sessionPatientRef = useRef<string | null>(null)
+  const sessionTemplateRef = useRef<{ instructions: string; template: string } | null>(null)
+  const sessionTypeRef = useRef<"initial" | "followup" | null>(null)
   /* ---------- New Session panel state ---------- */
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionText, setNewSessionText] = useState("")
@@ -370,7 +374,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
             <input
               type="text"
               className="w-full rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20"
-              placeholder="Add a short note for this session…"
+              placeholder="Name, age, gender"
               value={newSessionText}
               onChange={(e) => setNewSessionText(e.target.value)}
               style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
@@ -378,6 +382,18 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                onClick={() => {
+                  // store patient info & template, then start recording
+                  sessionPatientRef.current = newSessionText.trim()
+                  sessionTypeRef.current = 'initial'
+                  const k = STORAGE_KEYS.intake
+                  sessionTemplateRef.current = {
+                    instructions: localStorage.getItem(k.instructions) || "",
+                    template: localStorage.getItem(k.template) || ""
+                  }
+                  setNewSessionOpen(false)
+                  handleRecordClick()
+                }}
                 className="px-2 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none"
                 style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
               >
@@ -385,6 +401,17 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  sessionPatientRef.current = newSessionText.trim()
+                  sessionTypeRef.current = 'followup'
+                  const k = STORAGE_KEYS.followup
+                  sessionTemplateRef.current = {
+                    instructions: localStorage.getItem(k.instructions) || "",
+                    template: localStorage.getItem(k.template) || ""
+                  }
+                  setNewSessionOpen(false)
+                  handleRecordClick()
+                }}
                 className="px-2 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none"
                 style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
               >
