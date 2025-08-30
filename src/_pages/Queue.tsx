@@ -158,9 +158,6 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
         if (isTooltipVisible) {
           contentHeight += tooltipHeight
         }
-          // ---------- clamp to max height so overlay never exceeds screen ----------
-          const MAX_H = 1000
-          contentHeight = Math.min(contentHeight, MAX_H)
         window.electronAPI.updateContentDimensions({
           width: contentWidth,
           height: contentHeight
