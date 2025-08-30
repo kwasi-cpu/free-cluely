@@ -357,7 +357,8 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
           { role: "system", content: this.chatSystemPrompt },
           { role: "user", content: this.normalizeUserMessage(message) }
         ],
-        max_tokens: 128
+        /* allow very long answers if needed */
+        max_tokens: 3000
       })
       
       const text = result.choices[0]?.message?.content || ""
