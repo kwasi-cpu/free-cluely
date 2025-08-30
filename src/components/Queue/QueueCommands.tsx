@@ -150,7 +150,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     `Transcript:\n${raw}\n\n` +
                     `Return only the final output.`
 
-                  const pp = await window.electronAPI.invoke("gemini-chat", prompt)
+                  const pp = await window.electronAPI.invoke("postprocess-transcript", prompt)
                   finalText = typeof pp === "string" ? pp : String(pp)
                 } else if (patient) {
                   finalText = `Patient: ${patient}\n\n${raw}`

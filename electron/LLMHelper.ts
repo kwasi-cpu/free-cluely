@@ -368,4 +368,36 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
       throw error;
     }
   }
+
+  /**
+   * Post-process a full transcript using the user–selected template directions.
+   * Unlike chatWithGemini, this uses a dedicated system prompt that allows
+   * verbose, fully-formed output (no terseness limits) and a higher token cap.
+   *
+   * @param prompt – A single prompt that already contains directions,
+   *                template, patient context, and raw transcript.
+   * @returns The model’s formatted transcript text.
+   */
+  public async postProcessTranscript(prompt: string): Promise<string> {
+    try {
+      const result = await this.client.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content:
+              "You format and transform transcripts according to provided directions. " +
+              "Return the full, final output without omitting sections. Do not be terse."
+          },
+          { role: "user", content: prompt }
+        ],
+        max_tokens: 3000
+      })
+
+      return result.choices[0]?.message?.content || ""
+    } catch (error) {
+      console.error("[LLMHelper] Error in postProcessTranscript:", error)
+      throw error
+    }
+  }
 }

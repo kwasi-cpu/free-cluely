@@ -120,6 +120,18 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  // ---------- transcript post-processing (no terse prompt) ----------
+  ipcMain.handle("postprocess-transcript", async (event, prompt: string) => {
+    try {
+      const result =
+        await appState.processingHelper.getLLMHelper().postProcessTranscript(prompt)
+      return result
+    } catch (error: any) {
+      console.error("Error in postprocess-transcript handler:", error)
+      throw error
+    }
+  })
+
   ipcMain.handle("quit-app", () => {
     app.quit()
   })
