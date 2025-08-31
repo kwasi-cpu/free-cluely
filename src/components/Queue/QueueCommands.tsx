@@ -260,6 +260,22 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
   }
 
+  /* ---------- open a document in a new tab ---------- */
+  const handleOpenDocument = (id: string) => {
+    const doc = documents.find(d => d.id === id)
+    if (!doc) return
+
+    try {
+      const blob = new Blob([doc.content], { type: doc.type || "text/plain" })
+      const url = URL.createObjectURL(blob)
+      window.open(url, "_blank")
+      // Revoke after a minute to free memory
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (err) {
+      console.error("Error opening document:", err)
+    }
+  }
+
   // Function to trigger file dialog
   const triggerFileUpload = () => {
     console.log("Triggering file upload");
@@ -1027,7 +1043,10 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                             <div key={doc.id} className="flex items-center gap-1">
                               {/* Select / view document button */}
                               <button
-                                onClick={() => handleSelectDocument(doc.id)}
+                                onClick={() => {
+                                  handleSelectDocument(doc.id)
+                                  handleOpenDocument(doc.id)
+                                }}
                                 className={`flex-1 text-left px-2 py-1 rounded-md text-xs ${
                                   selectedDocumentId === doc.id
                                     ? "bg-white/25 text-white"
