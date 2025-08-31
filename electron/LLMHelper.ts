@@ -146,7 +146,7 @@ Tone must be natural, human, and conversational
       let context = "Information from your documents:\n\n"
       top.forEach((d: any) => {
         const snip =
-          d.content.length > 1500 ? d.content.slice(0, 1500) + "…" : d.content
+          d.content.length > 2000 ? d.content.slice(0, 2000) + "…" : d.content
         context += `[Document: ${d.name}]\n${snip}\n\n`
       })
       return context.trim()
