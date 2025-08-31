@@ -105,15 +105,32 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   ipcMain.handle("gemini-chat", async (event, message: string) => {
     try {
-      // debug: trace inbound chat request
+      /* ------------------------------------------------------------------
+       * Chat endpoint – kept as `"gemini-chat"` for backward-compat
+       *
+       * Args:
+       *   message        – User’s question or prompt
+       *   documentsJson? – Optional JSON string of uploaded docs used to
+       *                    enrich the prompt with relevant context.
+       * ------------------------------------------------------------------ */
+      const documentsJson = (event as any).senderFrame?.args?.[2] ?? undefined
+
+      // Debug trace inbound request
       console.log("[ipc] gemini-chat invoked with:", message)
-      const result = await appState.processingHelper.getLLMHelper().chatWithGemini(message);
-      // debug: trace outbound chat response
+      if (documentsJson) console.log("[ipc] documents provided: yes")
+
+      // Use the new helper that supports document context
+      const result =
+        await appState.processingHelper
+          .getLLMHelper()
+          .chatWithAI(message, documentsJson)
+
+      // Debug trace outbound response
       console.log(
-        "[ipc] gemini-chat response length:",
+        "[ipc] chat response length:",
         typeof result === "string" ? result.length : -1
       )
-      return result;
+      return result
     } catch (error: any) {
       console.error("Error in gemini-chat handler:", error);
       throw error;

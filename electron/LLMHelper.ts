@@ -88,6 +88,59 @@ Tone must be natural, human, and conversational
     return text;
   }
 
+  /**
+   * Find relevant snippets inside a list-of-documents JSON string.  This uses a
+   * very light-weight keyword match to avoid the complexity of embedding every
+   * document up-front, yet still surfaces context that can help the LLM ground
+   * its answer.
+   *
+   * @param query         The user’s natural-language question.
+   * @param documentsJson JSON-encoded array of uploaded documents
+   *                      [{ id,name,content,date,type }, …].
+   * @returns             A formatted string containing the most relevant
+   *                      snippets, or an empty string if nothing matched.
+   */
+  public async findRelevantDocumentContent(
+    query: string,
+    documentsJson: string
+  ): Promise<string> {
+    try {
+      const docs = JSON.parse(documentsJson)
+      if (!Array.isArray(docs) || docs.length === 0) return ""
+
+      // ---------- simple keyword-match relevance ----------
+      const keywords = query
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(w => w.length > 3)
+
+      const scored = docs.map((d: any) => {
+        const txt = (d.content || "").toLowerCase()
+        const matches = keywords.filter(k => txt.includes(k)).length
+        const score = matches / Math.max(keywords.length, 1)
+        return { ...d, score }
+      })
+
+      const top = scored
+        .filter((d: any) => d.score > 0)
+        .sort((a: any, b: any) => b.score - a.score)
+        .slice(0, 3)
+
+      if (top.length === 0) return ""
+
+      let context = "Information from your documents:\n\n"
+      top.forEach((d: any) => {
+        const snip =
+          d.content.length > 1000 ? d.content.slice(0, 1000) + "…" : d.content
+        context += `[Document: ${d.name}]\n${snip}\n\n`
+      })
+      return context.trim()
+    } catch (err) {
+      console.error("Error parsing documents for context:", err)
+      return ""
+    }
+  }
+
   public async extractProblemFromImages(imagePaths: string[]) {
     try {
       // Read all images and convert to data URLs
@@ -349,13 +402,38 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
     }
   }
 
-  public async chatWithGemini(message: string): Promise<string> {
+  /**
+   * Main chat entry-point used by the renderer.  Optionally augments the user
+   * query with relevant snippets from uploaded documents.
+   *
+   * @param message        User’s question or prompt.
+   * @param documentsJson  Optional JSON string with uploaded documents for
+   *                       context enrichment.
+   */
+  public async chatWithAI(
+    message: string,
+    documentsJson?: string
+  ): Promise<string> {
     try {
+      let docContext = ""
+      if (documentsJson) {
+        docContext = await this.findRelevantDocumentContent(
+          message,
+          documentsJson
+        )
+      }
+
+      const userMsg = docContext
+        ? `I need information about: ${this.normalizeUserMessage(
+            message
+          )}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
+        : this.normalizeUserMessage(message)
+
       const result = await this.client.chat.completions.create({
         model: "gpt-4o-mini",
         messages: [
           { role: "system", content: this.chatSystemPrompt },
-          { role: "user", content: this.normalizeUserMessage(message) }
+          { role: "user", content: userMsg }
         ],
         /* allow very long answers if needed */
         max_tokens: 3000
@@ -364,9 +442,23 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
       const text = result.choices[0]?.message?.content || ""
       return this.stripAcks(text)
     } catch (error) {
-      console.error("[LLMHelper] Error in chatWithGemini:", error);
+      console.error("[LLMHelper] Error in chatWithAI:", error)
       throw error;
     }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Backward-compat shim – remove once all call-sites have migrated.    *
+   * ------------------------------------------------------------------ */
+  // eslint-disable-next-line @typescript-eslint/naming-convention
+  public async chatWithGemini(
+    message: string,
+    documentsJson?: string
+  ): Promise<string> {
+    console.warn(
+      "[LLMHelper] chatWithGemini() is deprecated – use chatWithAI() instead."
+    )
+    return this.chatWithAI(message, documentsJson)
   }
 
   /**
