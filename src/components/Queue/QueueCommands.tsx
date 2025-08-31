@@ -52,6 +52,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
   /* ---------- transcript textarea ref ---------- */
   const transcriptRef = useRef<HTMLTextAreaElement>(null)
+  /* ---------- file input ref for document upload ---------- */
+  const fileInputRef = useRef<HTMLInputElement>(null)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<
     null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts" | "uploadDocuments"
@@ -258,16 +260,29 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
   }
 
+  // Function to trigger file dialog
+  const triggerFileUpload = () => {
+    console.log("Triggering file upload");
+    fileInputRef.current?.click();
+  }
+
   // Function to handle document upload
   const handleDocumentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return;
+    console.log("File input change detected", e.target.files);
+    if (!e.target.files || e.target.files.length === 0) {
+      console.log("No files selected");
+      return;
+    }
     
     const file = e.target.files[0];
+    console.log("Processing file:", file.name, file.type, file.size);
     const reader = new FileReader();
     
     reader.onload = (event) => {
       try {
+        console.log("File read successful");
         const content = event.target?.result as string;
+        console.log("Content length:", content.length);
         const newDocument = {
           id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
           name: file.name,
@@ -282,9 +297,19 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         
         // Save to localStorage
         localStorage.setItem(STORAGE_KEYS.documents, JSON.stringify(updatedDocuments));
+        console.log("Document saved successfully");
+        
+        // Reset file input
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
       } catch (error) {
         console.error("Error processing document:", error);
       }
+    };
+    
+    reader.onerror = (error) => {
+      console.error("FileReader error:", error);
     };
     
     reader.readAsText(file);
@@ -971,17 +996,24 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               ) : rightPanelMode === "uploadDocuments" ? (
                 /* Upload Documents panel */
                 <div>
+                  {/* Hidden file input */}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    onChange={handleDocumentUpload}
+                    style={{ display: 'none' }}
+                    accept=".txt,.md,.js,.ts,.tsx,.jsx,.html,.css,.json,.yaml,.yml"
+                  />
+                  
                   {/* Upload button */}
                   <div className="mb-4">
-                    <label className="px-3 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors cursor-pointer inline-block">
-                      <input
-                        type="file"
-                        onChange={handleDocumentUpload}
-                        className="hidden"
-                        accept=".txt,.md,.js,.ts,.tsx,.jsx,.html,.css,.json,.yaml,.yml"
-                      />
+                    <button
+                      onClick={triggerFileUpload}
+                      className="px-3 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors cursor-pointer"
+                      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                    >
                       Upload New Document
-                    </label>
+                    </button>
                   </div>
                   
                   {/* Document list and viewer */}
