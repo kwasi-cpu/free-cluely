@@ -327,7 +327,17 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
   }
 
   const handleChatToggle = () => {
-    setIsChatOpen((prev) => {
+    /**
+     * When toggling the chat panel we *only* flip the visibility flag.
+     * We intentionally avoid any “helpful” scrolling (e.g. scrollIntoView,
+     * automatic focus that forces the window to scroll, etc.) so the toolbar
+     * stays anchored in place.  
+     *
+     * The existing ResizeObserver logic will resize the invisible Electron
+     * overlay to accommodate the newly-shown chat panel without any manual
+     * scrolling or repositioning.
+     */
+    setIsChatOpen(prev => {
       const next = !prev
       console.log("[Queue] Chat toggled. isChatOpen =", next)
       return next
@@ -417,7 +427,6 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     disabled={chatLoading}
-                    autoFocus
                   />
                   <button
                     type="submit"
@@ -538,7 +547,6 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                 value={chatInput}
                 onChange={e => setChatInput(e.target.value)}
                 disabled={chatLoading}
-                autoFocus
               />
               <button
                 type="submit"
