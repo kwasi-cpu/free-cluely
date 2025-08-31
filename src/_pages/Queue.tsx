@@ -131,19 +131,9 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
       const response =
         typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)
 
-      /* --------------------------------------------------------------
-       * If document-context was enabled _and_ we actually passed docs to
-       * the backend (`documentsJson` is non-empty) append a subtle marker
-       * so the user knows the answer leveraged their files.
-       * -------------------------------------------------------------- */
-      const responseWithContextInfo =
-        useDocumentContext && documentsJson
-          ? `${response}\n\n_Using document context_`
-          : response
-
       setChatMessages((msgs) => [
         ...msgs,
-        { role: "gemini", text: responseWithContextInfo }
+        { role: "gemini", text: response }
       ])
     } catch (err) {
       setChatMessages((msgs) => [...msgs, { role: "gemini", text: "Error: " + String(err) }])

@@ -126,27 +126,12 @@ Tone must be natural, human, and conversational
         .sort((a: any, b: any) => b.score - a.score)
         .slice(0, 3)
 
-      /* ---------- debug: log document-selection details ---------- */
-      console.log("[LLMHelper] Document search results")
-      console.log(`[LLMHelper] Query keywords: ${keywords.join(", ")}`)
-      console.log(`[LLMHelper] Total documents: ${docs.length}`)
-      console.log(
-        `[LLMHelper] Docs with matches: ${scored.filter((d: any) => d.score > 0).length}`
-      )
-      top.forEach((doc: any, idx: number) =>
-        console.log(
-          `[LLMHelper] Selected doc #${idx + 1}: ${doc.name} (score ${doc.score.toFixed(
-            2
-          )})`
-        )
-      )
-
       if (top.length === 0) return ""
 
       let context = "Information from your documents:\n\n"
       top.forEach((d: any) => {
         const snip =
-          d.content.length > 2000 ? d.content.slice(0, 2000) + "…" : d.content
+          d.content.length > 1000 ? d.content.slice(0, 1000) + "…" : d.content
         context += `[Document: ${d.name}]\n${snip}\n\n`
       })
       return context.trim()
@@ -439,29 +424,10 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
       }
 
       const userMsg = docContext
-        ? `I need information about: ${this.normalizeUserMessage(message)}
-
-${docContext}
-
-IMPORTANT INSTRUCTIONS:
-1. If the documents above contain information relevant to my question, use that information first and foremost.
-2. Be specific about which document you're referencing when answering (e.g., "According to [Document Name] ...").
-3. If the documents don't contain relevant information, clearly state that and then answer based on your general knowledge.
-4. Do not fabricate information or citations.`
+        ? `I need information about: ${this.normalizeUserMessage(
+            message
+          )}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
         : this.normalizeUserMessage(message)
-
-      // ---------- debug: log prompt and context usage ----------
-      if (docContext) {
-        console.log("[LLMHelper] Using document context in chat")
-        console.log(
-          `[LLMHelper] Document context length: ${docContext.length} chars`
-        )
-        console.log(
-          `[LLMHelper] Total prompt length: ${userMsg.length} chars`
-        )
-      } else {
-        console.log("[LLMHelper] No document context used in chat")
-      }
 
       const result = await this.client.chat.completions.create({
         model: "gpt-4o-mini",

@@ -103,10 +103,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   })
 
-  ipcMain.handle(
-    "gemini-chat",
-    // keep the old signature but allow a 3rd param for docs
-    async (event, message: string, documentsJson?: string) => {
+  ipcMain.handle("gemini-chat", async (event, message: string) => {
     try {
       /* ------------------------------------------------------------------
        * Chat endpoint – kept as `"gemini-chat"` for backward-compat
@@ -116,51 +113,23 @@ export function initializeIpcHandlers(appState: AppState): void {
        *   documentsJson? – Optional JSON string of uploaded docs used to
        *                    enrich the prompt with relevant context.
        * ------------------------------------------------------------------ */
-      // ------------------------------------------------------------------
-      // Resolve document context: prefer explicit param, fallback to legacy
-      // position-based arg (senderFrame.args[2]).
-      // ------------------------------------------------------------------
-      if (!documentsJson) {
-        documentsJson = (event as any).senderFrame?.args?.[2]
-      }
+      const documentsJson = (event as any).senderFrame?.args?.[2] ?? undefined
 
-      /* ---------- inbound debug ---------- */
-      console.log("[ipc] gemini-chat invoked.")
-      console.log("        question:", message)
+      // Debug trace inbound request
+      console.log("[ipc] gemini-chat invoked with:", message)
+      if (documentsJson) console.log("[ipc] documents provided: yes")
 
-      if (documentsJson) {
-        try {
-          const docs = JSON.parse(documentsJson)
-          console.log(
-            `[ipc] document context provided (${Array.isArray(docs) ? docs.length : "?"} docs)`
-          )
-          if (Array.isArray(docs)) {
-            docs.slice(0, 3).forEach((d: any, i: number) =>
-              console.log(
-                `        doc ${i + 1}: "${d.name}" (${(d.content || "").length} chars)`
-              )
-            )
-          }
-        } catch (err) {
-          console.warn("[ipc] Could not parse documents JSON:", err)
-        }
-      } else {
-        console.log("[ipc] no document context")
-      }
+      // Use the new helper that supports document context
+      const result =
+        await appState.processingHelper
+          .getLLMHelper()
+          .chatWithAI(message, documentsJson)
 
-      // ---------- call LLM helper ----------
-      console.time("[ipc] chat latency")
-      const result = await appState.processingHelper
-        .getLLMHelper()
-        .chatWithAI(message, documentsJson)
-      console.timeEnd("[ipc] chat latency")
-
-      /* ---------- outbound debug ---------- */
+      // Debug trace outbound response
       console.log(
         "[ipc] chat response length:",
         typeof result === "string" ? result.length : -1
       )
-
       return result
     } catch (error: any) {
       console.error("Error in gemini-chat handler:", error);
