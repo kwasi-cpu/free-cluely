@@ -1053,26 +1053,11 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                         </div>
                       </div>
                       
-                      {/* Selected document content */}
-                      {getSelectedDocument() && (
-                        <div>
-                          <div className="text-[11px] text-white/70 mb-1">Document content:</div>
-                          <div
-                            className="w-full min-h-[180px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto"
-                            style={{
-                              WebkitAppRegion: "no-drag",
-                              whiteSpace: "pre-wrap",
-                              lineHeight: "1.4"
-                            } as React.CSSProperties}
-                          >
-                            {getSelectedDocument()?.content || ""}
-                          </div>
-                        </div>
-                      )}
+                      {/* Document content viewer removed per request */}
                     </div>
                   ) : (
                     <div
-                      className="w-full min-h-[240px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto flex items-center justify-center"
+                      className="w-full min-h-[180px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto flex items-center justify-center"
                       style={{
                         WebkitAppRegion: "no-drag",
                         whiteSpace: "pre-wrap",
