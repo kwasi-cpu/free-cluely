@@ -13,6 +13,14 @@ function softFormat(text: string) {
   return t
 }
 
+// Note interface for previous notes
+interface Note {
+  id: string;
+  title: string;
+  content: string;
+  date: string;
+}
+
 interface QueueCommandsProps {
   onTooltipVisibilityChange: (visible: boolean, height: number) => void
   screenshots: Array<{ path: string; preview: string }>
@@ -36,9 +44,17 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   /* ---------- transcript textarea ref ---------- */
   const transcriptRef = useRef<HTMLTextAreaElement>(null)
   /* ---------- settings → template editor state ---------- */
-  const [rightPanelMode, setRightPanelMode] = useState<null | "intake" | "followup">(null)
+  const [rightPanelMode, setRightPanelMode] = useState<
+    null | "intake" | "followup" | "previousNotes"
+  >(null)
   const [instructionsText, setInstructionsText] = useState("")
   const [templateText, setTemplateText] = useState("")
+  /* ---------- previous-notes state ---------- */
+  // Replace single text state with notes array and selection
+  const [notes, setNotes] = useState<Note[]>([])
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
+  /* ---------- note saved state ---------- */
+  const [noteSaved, setNoteSaved] = useState(false)
   /* ---------- session-scoped refs ---------- */
   const sessionPatientRef = useRef<string | null>(null)
   const sessionTemplateRef = useRef<{ instructions: string; template: string } | null>(null)
@@ -66,8 +82,15 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     followup: {
       instructions: "template:followup:instructions",
       template: "template:followup:body"
-    }
+    },
+    previousNotes: "previousNotes:list" // Changed from "previousNotes:content"
   } as const
+
+  // Function to get the currently selected note
+  const getSelectedNote = () => {
+    if (!selectedNoteId) return null
+    return notes.find(note => note.id === selectedNoteId) || null
+  }
 
   const handleSaveTemplate = () => {
     if (!rightPanelMode) return
@@ -97,6 +120,103 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     handleLoadTemplate()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rightPanelMode])
+
+  /* ---------- previous notes persistence helpers ---------- */
+  const handleLoadPreviousNotes = () => {
+    try {
+      const savedNotes = localStorage.getItem(STORAGE_KEYS.previousNotes)
+      const parsedNotes = savedNotes ? JSON.parse(savedNotes) : []
+      setNotes(Array.isArray(parsedNotes) ? parsedNotes : [])
+      
+      // Select the first note if available
+      if (parsedNotes.length > 0) {
+        setSelectedNoteId(parsedNotes[0].id)
+      } else {
+        setSelectedNoteId(null)
+      }
+    } catch (error) {
+      // If there's an error parsing, initialize with empty array
+      console.error("Error loading notes:", error)
+      setNotes([])
+      setSelectedNoteId(null)
+    }
+  }
+
+  // Function to handle note selection
+  const handleSelectNote = (id: string) => {
+    setSelectedNoteId(id)
+  }
+
+  /* ---------- delete a note ---------- */
+  const handleDeleteNote = (id: string, e: React.MouseEvent) => {
+    // prevent triggering selection
+    e.stopPropagation()
+
+    try {
+      const updated = notes.filter((n) => n.id !== id)
+      setNotes(updated)
+      localStorage.setItem(
+        STORAGE_KEYS.previousNotes,
+        JSON.stringify(updated)
+      )
+
+      // fix selection if we removed the active note
+      if (selectedNoteId === id) {
+        setSelectedNoteId(updated.length ? updated[0].id : null)
+      }
+    } catch (err) {
+      console.error("Error deleting note:", err)
+    }
+  }
+
+  // Function to save a note from the current audio result
+  const handleSaveToNotes = () => {
+    if (!audioResult) return
+    
+    try {
+      // Create a new note from the current audio result
+      const newNote = {
+        id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
+        title: `Note ${new Date().toLocaleDateString()}`,
+        content: audioResult,
+        date: new Date().toLocaleString()
+      }
+      
+      // Add to existing notes
+      const updatedNotes = [...notes, newNote]
+      setNotes(updatedNotes)
+      
+      // Save to localStorage
+      localStorage.setItem(STORAGE_KEYS.previousNotes, JSON.stringify(updatedNotes))
+      
+      // Show temporary success state
+      setNoteSaved(true)
+      setTimeout(() => setNoteSaved(false), 2000)
+    } catch (error) {
+      console.error("Error saving note:", error)
+    }
+  }
+
+  /* auto-load previous notes when that panel becomes active */
+  useEffect(() => {
+    if (rightPanelMode === "previousNotes") {
+      handleLoadPreviousNotes()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rightPanelMode])
+
+  // Load notes when component mounts
+  useEffect(() => {
+    try {
+      const savedNotes = localStorage.getItem(STORAGE_KEYS.previousNotes)
+      if (savedNotes) {
+        const parsedNotes = JSON.parse(savedNotes)
+        setNotes(Array.isArray(parsedNotes) ? parsedNotes : [])
+      }
+    } catch (error) {
+      console.error("Error loading notes on mount:", error)
+    }
+  }, [])
 
   // Remove all chat-related state, handlers, and the Dialog overlay from this file.
 
@@ -253,6 +373,20 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
   }
 
+  /* ---------- reset session helper ---------- */
+  const resetSession = () => {
+    // Clear recorded/transcribed data
+    setAudioResult(null)
+    setIsProcessingTranscript(false)
+    // Empty recorded chunks
+    chunks.current = []
+    // Reset session-scoped refs
+    sessionPatientRef.current = null
+    sessionTemplateRef.current = null
+    sessionTypeRef.current = null
+    // Close any open New-Session panel
+    setNewSessionOpen(false)
+  }
   // Remove handleChatSend function
 
   return (
@@ -372,11 +506,15 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               } catch {}
               setIsTooltipVisible(v => {
                 const next = !v;
-                if (!next) return next;
-                // scroll into view on next tick so the element exists
-                setTimeout(() => {
-                  tooltipRef.current?.scrollIntoView({ block: "nearest" });
-                }, 0);
+              /* 
+               * When opening the settings tooltip we previously called
+               * `scrollIntoView`, which caused the entire toolbar to scroll
+               * upward and disappear before the overlay resized.  That
+               * scrolling is unnecessary now because the ResizeObserver +
+               * mutation-observer pair will resize the overlay to fit the
+               * newly-visible tooltip automatically.  By removing the forced
+               * scroll we keep the toolbar locked in place.
+               */
                 return next;
               });
             }}
@@ -554,6 +692,21 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           {rightPanelMode === null ? (
             /* Settings panel */
             <div className="space-y-4">
+              {/* Previous Notes section */}
+              <div className="space-y-2 mb-4">
+                <h3 className="font-medium">Previous Notes</h3>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("previousNotes")}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors text-left"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    Previous notes
+                  </button>
+                </div>
+              </div>
+              
               {/* Templates section */}
               <div className="space-y-2">
                 <h3 className="font-medium">Templates</h3>
@@ -641,7 +794,9 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               <div className="mb-2 text-white/80 font-medium text-[12px]">
                 {rightPanelMode === "intake"
                   ? "Intake Template"
-                  : "Follow-up Appt Template"}
+                  : rightPanelMode === "followup"
+                  ? "Follow-up Appt Template"
+                  : "Previous Notes"}
               </div>
               {/* Save / Load actions with Back button */}
               <div className="mb-2 flex gap-2 justify-between">
@@ -654,50 +809,132 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   Back
                 </button>
                 <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handleLoadTemplate}
-                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
-                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                  >
-                    Load
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveTemplate}
-                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
-                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                  >
-                    Save
-                  </button>
+                  {rightPanelMode !== "previousNotes" ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleLoadTemplate}
+                        className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveTemplate}
+                        className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                      >
+                        Save
+                      </button>
+                    </>
+                  ) : (
+                    /* view-only: no save button for Previous Notes */
+                    null
+                  )}
                 </div>
               </div>
-              <div className="space-y-3">
+              
+              {rightPanelMode === "previousNotes" ? (
+                /* Previous Notes panel */
                 <div>
-                  <div className="text-[11px] text-white/70 mb-1">
-                    Add instructions
-                  </div>
-                  <textarea
-                    value={instructionsText}
-                    onChange={(e) => setInstructionsText(e.target.value)}
-                    className="w-full min-h-[80px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
-                    placeholder="Optional guidance for how to use this template…"
-                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                  />
+                  {notes.length > 0 ? (
+                    <div className="space-y-4">
+                      {/* List of notes */}
+                      <div className="mb-2">
+                        <div className="text-[11px] text-white/70 mb-1">Select a note:</div>
+                        <div className="space-y-1 max-h-[120px] overflow-y-auto pr-1">
+                          {notes.map(note => (
+                            <div key={note.id} className="flex items-center gap-1">
+                              {/* Select / view note button */}
+                              <button
+                                onClick={() => handleSelectNote(note.id)}
+                                className={`flex-1 text-left px-2 py-1 rounded-md text-xs ${
+                                  selectedNoteId === note.id
+                                    ? "bg-white/25 text-white"
+                                    : "bg-white/10 text-white/80 hover:bg-white/15"
+                                } transition-colors`}
+                                style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                              >
+                                <div className="font-medium truncate">{note.title}</div>
+                                <div className="text-[10px] text-white/60">{note.date}</div>
+                              </button>
+
+                              {/* Delete note button */}
+                              <button
+                                onClick={(e) => handleDeleteNote(note.id, e)}
+                                title="Delete note"
+                                className="p-1 rounded-md bg-white/10 hover:bg-red-500/40 text-white/60 hover:text-white/90 transition-colors"
+                                style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                              >
+                                <span className="block text-[10px] leading-none">✕</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      
+                      {/* Selected note content */}
+                      {getSelectedNote() && (
+                        <div>
+                          <div className="text-[11px] text-white/70 mb-1">Note content:</div>
+                          <div
+                            className="w-full min-h-[180px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto"
+                            style={{
+                              WebkitAppRegion: "no-drag",
+                              whiteSpace: "pre-wrap",
+                              lineHeight: "1.4"
+                            } as React.CSSProperties}
+                          >
+                            {getSelectedNote()?.content || ""}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="w-full min-h-[240px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto flex items-center justify-center"
+                      style={{
+                        WebkitAppRegion: "no-drag",
+                        whiteSpace: "pre-wrap",
+                        lineHeight: "1.4"
+                      } as React.CSSProperties}
+                    >
+                      <span className="text-white/50">
+                        No previous notes saved.
+                      </span>
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <div className="text-[11px] text-white/70 mb-1">
-                    Template
+              ) : (
+                /* Template editor panel */
+                <div className="space-y-3">
+                  <div>
+                    <div className="text-[11px] text-white/70 mb-1">
+                      Add instructions
+                    </div>
+                    <textarea
+                      value={instructionsText}
+                      onChange={(e) => setInstructionsText(e.target.value)}
+                      className="w-full min-h-[80px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
+                      placeholder="Optional guidance for how to use this template…"
+                      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                    />
                   </div>
-                  <textarea
-                    value={templateText}
-                    onChange={(e) => setTemplateText(e.target.value)}
-                    className="w-full min-h-[140px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
-                    placeholder="Write the template here…"
-                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                  />
+                  <div>
+                    <div className="text-[11px] text-white/70 mb-1">
+                      Template
+                    </div>
+                    <textarea
+                      value={templateText}
+                      onChange={(e) => setTemplateText(e.target.value)}
+                      className="w-full min-h-[140px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
+                      placeholder="Write the template here…"
+                      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>
@@ -711,7 +948,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         >
           {/* in-content minimize (✕) */}
           <button
-            onClick={() => window.electronAPI.minimizeOverlay?.()}
+            onClick={resetSession}
             title="Minimize"
             className="interactive"
             style={{
@@ -750,8 +987,20 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
             } as React.CSSProperties}
           />
 
-          {/* Copy transcript button */}
-          <div className="mt-3 flex justify-end">
+          {/* Copy and Save buttons */}
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleSaveToNotes}
+              className={`px-2 py-1 rounded-md ${
+                noteSaved 
+                  ? "bg-green-500/50 text-white" 
+                  : "bg-white/10 hover:bg-white/20 text-white/80"
+              } border border-white/20 text-[11px] leading-none backdrop-blur-sm transition-colors`}
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
+              {noteSaved ? "Saved!" : "Save to Notes"}
+            </button>
             <button
               type="button"
               onClick={handleCopyTranscript}

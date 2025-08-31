@@ -45,6 +45,13 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
   const barRef = useRef<HTMLDivElement>(null)
 
+  /* --------------------------------------------------------------
+   * Feature-flag: scrollable transcript panel test mode
+   * Enable by running the renderer with  VITE_TEST_SCROLL_PANEL=true
+   * -------------------------------------------------------------- */
+  const TEST_SCROLL_PANEL =
+    import.meta.env.VITE_TEST_SCROLL_PANEL === "true"
+
   const { data: screenshots = [], refetch } = useQuery<Array<{ path: string; preview: string }>, Error>(
     ["screenshots"],
     async () => {
@@ -150,26 +157,114 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
   }
 
   useEffect(() => {
+    /**
+     * Re-calculates the overlay’s dimensions so that the *invisible*
+     * electron window exactly hugs the *visible* glass UI.  
+     *
+     * Algorithm:
+     *   1. Query every element that uses the glass style
+     *      (`.liquid-glass` or `.liquid-glass-bar`).
+     *   2. Compute the top-most and bottom-most Y coordinates across
+     *      those elements (including their margins).
+     *   3. Derive the required height from that span and add a tiny
+     *      buffer so borders/shadows are never clipped.
+     */
     const updateDimensions = () => {
-      if (contentRef.current) {
-        let contentHeight = contentRef.current.scrollHeight
-        // Always clamp width so the overlay never expands horizontally.
-        const contentWidth = 350
-        if (isTooltipVisible) {
-          contentHeight += tooltipHeight
-        }
-        window.electronAPI.updateContentDimensions({
-          width: contentWidth,
-          height: contentHeight
-        })
+      if (!contentRef.current) return
+
+      const GLASS_SELECTOR = ".liquid-glass, .liquid-glass-bar"
+      const glassEls = contentRef.current.querySelectorAll<HTMLElement>(GLASS_SELECTOR)
+
+      if (glassEls.length === 0) {
+        // Fallback – just size to the command bar
+        window.electronAPI.updateContentDimensions({ width: 350, height: 40 })
+        return
       }
+
+      let minY = Infinity
+      let maxY = -Infinity
+
+      glassEls.forEach((el) => {
+        const rect = el.getBoundingClientRect()
+        const styles = window.getComputedStyle(el)
+        const marginTop = parseFloat(styles.marginTop) || 0
+        const marginBottom = parseFloat(styles.marginBottom) || 0
+
+        minY = Math.min(minY, rect.top - marginTop)
+        maxY = Math.max(maxY, rect.bottom + marginBottom)
+      })
+
+      // Visible height of all glass content
+      // +8-px buffer prevents border/shadow clipping
+      // NOTE: `contentHeight` already accounts for the settings panel /
+      // tooltip because those elements carry the `.liquid-glass` class.
+      // Adding `tooltipHeight` again caused the overlay to be ~2× too tall.
+      let contentHeight = maxY - minY + 8 /* small buffer */
+
+      // Optional cap when running in scroll-test mode
+      if (TEST_SCROLL_PANEL) {
+        const MAX_H = 1000
+        contentHeight = Math.min(contentHeight, MAX_H)
+      }
+
+      window.electronAPI.updateContentDimensions({
+        width: 350,
+        height: Math.ceil(contentHeight)
+      })
     }
 
-    const resizeObserver = new ResizeObserver(updateDimensions)
+    /* ------------------------------------------------------------------
+     * Resize-observer: watch the container *and* every glass element so the
+     * overlay resizes when any panel grows / shrinks.
+     * ------------------------------------------------------------------ */
+    const resizeObserver = new ResizeObserver(() => {
+      // Wait one frame so the DOM has settled before measuring
+      requestAnimationFrame(updateDimensions)
+    })
+
     if (contentRef.current) {
+      // Always observe the root container
       resizeObserver.observe(contentRef.current)
+
+      // Observe each existing glass element
+      contentRef.current
+        .querySelectorAll<HTMLElement>(".liquid-glass, .liquid-glass-bar")
+        .forEach((el) => resizeObserver.observe(el))
     }
+
+    // Initial measurement
     updateDimensions()
+
+    /* ------------------------------------------------------------------
+     * Mutation observer: if new glass elements appear (or class/style
+     * changes make elements visible/hidden) we re-attach the resizeObserver
+     * and recalc dimensions.
+     * ------------------------------------------------------------------ */
+    const mutationObserver = new MutationObserver(() => {
+      if (contentRef.current) {
+        // Observe any *new* glass elements
+        contentRef.current
+          .querySelectorAll<HTMLElement>(".liquid-glass, .liquid-glass-bar")
+          .forEach((el) => {
+            try {
+              resizeObserver.observe(el)
+            } catch {
+              /* element might already be observed – ignore */
+            }
+          })
+      }
+      // Re-measure after DOM settles
+      requestAnimationFrame(updateDimensions)
+    })
+
+    if (contentRef.current) {
+      mutationObserver.observe(contentRef.current, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class", "style"],
+      })
+    }
 
     const cleanupFunctions = [
       window.electronAPI.onScreenshotTaken(() => refetch()),
@@ -194,6 +289,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
     return () => {
       resizeObserver.disconnect()
+      mutationObserver.disconnect()
       cleanupFunctions.forEach((cleanup) => cleanup())
     }
   }, [isTooltipVisible, tooltipHeight])
