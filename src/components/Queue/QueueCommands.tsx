@@ -45,7 +45,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const transcriptRef = useRef<HTMLTextAreaElement>(null)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<
-    null | "intake" | "followup" | "previousNotes"
+    null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts"
   >(null)
   const [instructionsText, setInstructionsText] = useState("")
   const [templateText, setTemplateText] = useState("")
@@ -730,61 +730,18 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                 </div>
               </div>
 
-              {/* Keyboard shortcuts section */}
-              <h3 className="font-medium">Keyboard Shortcuts</h3>
-              <div className="space-y-3">
-                {/* Toggle Window */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span>Toggle Window</span>
-                    <div className="flex gap-1">
-                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                        ⌘
-                      </span>
-                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                        B
-                      </span>
-                    </div>
-                  </div>
-                  <p className="text-[10px] text-white/70">
-                    Show or hide this window.
-                  </p>
-                </div>
-
-                {/* Screenshot */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span>Take Screenshot</span>
-                    <div className="flex gap-1">
-                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                        ⌘
-                      </span>
-                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                        H
-                      </span>
-                    </div>
-                  </div>
-                  <p className="text-[10px] text-white/70">
-                    Capture and process the problem.
-                  </p>
-                </div>
-
-                {/* Solve Problem */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span>Solve Problem</span>
-                    <div className="flex gap-1">
-                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                        ⌘
-                      </span>
-                      <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
-                        ↵
-                      </span>
-                    </div>
-                  </div>
-                  <p className="text-[10px] text-white/70">
-                    Generate a solution.
-                  </p>
+              {/* Keyboard Shortcuts section */}
+              <div className="space-y-2">
+                <h3 className="font-medium">Keyboard Shortcuts</h3>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("keyboardShortcuts")}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors text-left"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    View Keyboard Shortcuts
+                  </button>
                 </div>
               </div>
             </div>
@@ -796,6 +753,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   ? "Intake Template"
                   : rightPanelMode === "followup"
                   ? "Follow-up Appt Template"
+                  : rightPanelMode === "keyboardShortcuts"
+                  ? "Keyboard Shortcuts"
                   : "Previous Notes"}
               </div>
               {/* Save / Load actions with Back button */}
@@ -809,7 +768,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   Back
                 </button>
                 <div className="flex gap-2">
-                  {rightPanelMode !== "previousNotes" ? (
+                  {rightPanelMode !== "previousNotes" && rightPanelMode !== "keyboardShortcuts" ? (
                     <>
                       <button
                         type="button"
@@ -829,13 +788,70 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                       </button>
                     </>
                   ) : (
-                    /* view-only: no save button for Previous Notes */
+                    /* view-only: no save button for Previous Notes or Keyboard Shortcuts */
                     null
                   )}
                 </div>
               </div>
               
-              {rightPanelMode === "previousNotes" ? (
+              {rightPanelMode === "keyboardShortcuts" ? (
+                /* Keyboard Shortcuts panel */
+                <div className="space-y-3">
+                  {/* Toggle Window */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span>Toggle Window</span>
+                      <div className="flex gap-1">
+                        <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                          ⌘
+                        </span>
+                        <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                          B
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-white/70">
+                      Show or hide this window.
+                    </p>
+                  </div>
+
+                  {/* Screenshot */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span>Take Screenshot</span>
+                      <div className="flex gap-1">
+                        <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                          ⌘
+                        </span>
+                        <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                          H
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-white/70">
+                      Capture and process the problem.
+                    </p>
+                  </div>
+
+                  {/* Solve Problem */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span>Solve Problem</span>
+                      <div className="flex gap-1">
+                        <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                          ⌘
+                        </span>
+                        <span className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] leading-none">
+                          ↵
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-white/70">
+                      Generate a solution.
+                    </p>
+                  </div>
+                </div>
+              ) : rightPanelMode === "previousNotes" ? (
                 /* Previous Notes panel */
                 <div>
                   {notes.length > 0 ? (
