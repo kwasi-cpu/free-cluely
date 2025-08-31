@@ -21,6 +21,15 @@ interface Note {
   date: string;
 }
 
+// Document interface for uploaded documents
+interface Document {
+  id: string;
+  name: string;
+  content: string;
+  date: string;
+  type: string;
+}
+
 interface QueueCommandsProps {
   onTooltipVisibilityChange: (visible: boolean, height: number) => void
   screenshots: Array<{ path: string; preview: string }>
@@ -45,7 +54,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const transcriptRef = useRef<HTMLTextAreaElement>(null)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<
-    null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts"
+    null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts" | "uploadDocuments"
   >(null)
   const [instructionsText, setInstructionsText] = useState("")
   const [templateText, setTemplateText] = useState("")
@@ -53,6 +62,9 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   // Replace single text state with notes array and selection
   const [notes, setNotes] = useState<Note[]>([])
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
+  /* ---------- uploaded documents state ---------- */
+  const [documents, setDocuments] = useState<Document[]>([])
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null)
   /* ---------- note saved state ---------- */
   const [noteSaved, setNoteSaved] = useState(false)
   /* ---------- session-scoped refs ---------- */
@@ -83,13 +95,20 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       instructions: "template:followup:instructions",
       template: "template:followup:body"
     },
-    previousNotes: "previousNotes:list" // Changed from "previousNotes:content"
+    previousNotes: "previousNotes:list", // Changed from "previousNotes:content"
+    documents: "uploadedDocuments:list" // Add this line
   } as const
 
   // Function to get the currently selected note
   const getSelectedNote = () => {
     if (!selectedNoteId) return null
     return notes.find(note => note.id === selectedNoteId) || null
+  }
+
+  // Function to get the currently selected document
+  const getSelectedDocument = () => {
+    if (!selectedDocumentId) return null;
+    return documents.find(doc => doc.id === selectedDocumentId) || null;
   }
 
   const handleSaveTemplate = () => {
@@ -197,6 +216,80 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
   }
 
+  // Load uploaded documents from localStorage
+  const handleLoadDocuments = () => {
+    try {
+      const savedDocs = localStorage.getItem(STORAGE_KEYS.documents);
+      const parsedDocs = savedDocs ? JSON.parse(savedDocs) : [];
+      setDocuments(Array.isArray(parsedDocs) ? parsedDocs : []);
+      
+      // Select the first document if available
+      if (parsedDocs.length > 0) {
+        setSelectedDocumentId(parsedDocs[0].id);
+      } else {
+        setSelectedDocumentId(null);
+      }
+    } catch (error) {
+      console.error("Error loading documents:", error);
+      setDocuments([]);
+      setSelectedDocumentId(null);
+    }
+  }
+
+  // Function to handle document selection
+  const handleSelectDocument = (id: string) => {
+    setSelectedDocumentId(id);
+  }
+
+  // Function to handle document deletion
+  const handleDeleteDocument = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const updated = documents.filter((doc) => doc.id !== id);
+      setDocuments(updated);
+      localStorage.setItem(STORAGE_KEYS.documents, JSON.stringify(updated));
+      
+      // Update selection if necessary
+      if (selectedDocumentId === id) {
+        setSelectedDocumentId(updated.length ? updated[0].id : null);
+      }
+    } catch (err) {
+      console.error("Error deleting document:", err);
+    }
+  }
+
+  // Function to handle document upload
+  const handleDocumentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    
+    const file = e.target.files[0];
+    const reader = new FileReader();
+    
+    reader.onload = (event) => {
+      try {
+        const content = event.target?.result as string;
+        const newDocument = {
+          id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
+          name: file.name,
+          content: content,
+          date: new Date().toLocaleString(),
+          type: file.type
+        };
+        
+        const updatedDocuments = [...documents, newDocument];
+        setDocuments(updatedDocuments);
+        setSelectedDocumentId(newDocument.id);
+        
+        // Save to localStorage
+        localStorage.setItem(STORAGE_KEYS.documents, JSON.stringify(updatedDocuments));
+      } catch (error) {
+        console.error("Error processing document:", error);
+      }
+    };
+    
+    reader.readAsText(file);
+  }
+
   /* auto-load previous notes when that panel becomes active */
   useEffect(() => {
     if (rightPanelMode === "previousNotes") {
@@ -204,6 +297,13 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rightPanelMode])
+
+  // Load documents when panel becomes active
+  useEffect(() => {
+    if (rightPanelMode === "uploadDocuments") {
+      handleLoadDocuments();
+    }
+  }, [rightPanelMode]);
 
   // Load notes when component mounts
   useEffect(() => {
@@ -707,6 +807,21 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                 </div>
               </div>
               
+              {/* Upload Documents section - ADD THIS NEW SECTION */}
+              <div className="space-y-2">
+                <h3 className="font-medium">Upload Documents</h3>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("uploadDocuments")}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors text-left"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    Upload & View Documents
+                  </button>
+                </div>
+              </div>
+              
               {/* Templates section */}
               <div className="space-y-2">
                 <h3 className="font-medium">Templates</h3>
@@ -755,6 +870,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   ? "Follow-up Appt Template"
                   : rightPanelMode === "keyboardShortcuts"
                   ? "Keyboard Shortcuts"
+                  : rightPanelMode === "uploadDocuments"
+                  ? "Upload Documents"
                   : "Previous Notes"}
               </div>
               {/* Save / Load actions with Back button */}
@@ -768,7 +885,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   Back
                 </button>
                 <div className="flex gap-2">
-                  {rightPanelMode !== "previousNotes" && rightPanelMode !== "keyboardShortcuts" ? (
+                  {rightPanelMode !== "previousNotes" && rightPanelMode !== "keyboardShortcuts" && rightPanelMode !== "uploadDocuments" ? (
                     <>
                       <button
                         type="button"
@@ -850,6 +967,91 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                       Generate a solution.
                     </p>
                   </div>
+                </div>
+              ) : rightPanelMode === "uploadDocuments" ? (
+                /* Upload Documents panel */
+                <div>
+                  {/* Upload button */}
+                  <div className="mb-4">
+                    <label className="px-3 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors cursor-pointer inline-block">
+                      <input
+                        type="file"
+                        onChange={handleDocumentUpload}
+                        className="hidden"
+                        accept=".txt,.md,.js,.ts,.tsx,.jsx,.html,.css,.json,.yaml,.yml"
+                      />
+                      Upload New Document
+                    </label>
+                  </div>
+                  
+                  {/* Document list and viewer */}
+                  {documents.length > 0 ? (
+                    <div className="space-y-4">
+                      {/* List of documents */}
+                      <div className="mb-2">
+                        <div className="text-[11px] text-white/70 mb-1">Select a document:</div>
+                        <div className="space-y-1 max-h-[120px] overflow-y-auto pr-1">
+                          {documents.map(doc => (
+                            <div key={doc.id} className="flex items-center gap-1">
+                              {/* Select / view document button */}
+                              <button
+                                onClick={() => handleSelectDocument(doc.id)}
+                                className={`flex-1 text-left px-2 py-1 rounded-md text-xs ${
+                                  selectedDocumentId === doc.id
+                                    ? "bg-white/25 text-white"
+                                    : "bg-white/10 text-white/80 hover:bg-white/15"
+                                } transition-colors`}
+                                style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                              >
+                                <div className="font-medium truncate">{doc.name}</div>
+                                <div className="text-[10px] text-white/60">{doc.date}</div>
+                              </button>
+
+                              {/* Delete document button */}
+                              <button
+                                onClick={(e) => handleDeleteDocument(doc.id, e)}
+                                title="Delete document"
+                                className="p-1 rounded-md bg-white/10 hover:bg-red-500/40 text-white/60 hover:text-white/90 transition-colors"
+                                style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                              >
+                                <span className="block text-[10px] leading-none">✕</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      
+                      {/* Selected document content */}
+                      {getSelectedDocument() && (
+                        <div>
+                          <div className="text-[11px] text-white/70 mb-1">Document content:</div>
+                          <div
+                            className="w-full min-h-[180px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto"
+                            style={{
+                              WebkitAppRegion: "no-drag",
+                              whiteSpace: "pre-wrap",
+                              lineHeight: "1.4"
+                            } as React.CSSProperties}
+                          >
+                            {getSelectedDocument()?.content || ""}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="w-full min-h-[240px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto flex items-center justify-center"
+                      style={{
+                        WebkitAppRegion: "no-drag",
+                        whiteSpace: "pre-wrap",
+                        lineHeight: "1.4"
+                      } as React.CSSProperties}
+                    >
+                      <span className="text-white/50">
+                        No documents uploaded. Click "Upload New Document" to add a document.
+                      </span>
+                    </div>
+                  )}
                 </div>
               ) : rightPanelMode === "previousNotes" ? (
                 /* Previous Notes panel */
