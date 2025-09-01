@@ -445,7 +445,7 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
         model: "gpt-4o-mini",
         messages,
         /* allow very long answers if needed */
-        max_tokens: 3000
+        max_tokens: 500
       })
       
       const text = result.choices[0]?.message?.content || ""
