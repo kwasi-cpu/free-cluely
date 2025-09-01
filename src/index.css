@@ -5,9 +5,9 @@
 /* Liquid Glass Effect Base */
 .liquid-glass {
   /* Darker, less-transparent glass */
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(16px) saturate(180%) brightness(75%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(75%);
+  background: rgba(0, 0, 0, 0.70);
+  backdrop-filter: blur(16px) saturate(180%) brightness(70%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(70%);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 1rem;
   box-shadow: 
@@ -122,9 +122,9 @@ button, input, select, textarea, .interactive {
 .liquid-glass.chat-container {
   min-height: auto;
   height: auto;
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(20px) saturate(200%) brightness(75%);
-  -webkit-backdrop-filter: blur(20px) saturate(200%) brightness(75%);
+  background: rgba(0, 0, 0, 0.70);
+  backdrop-filter: blur(20px) saturate(200%) brightness(70%);
+  -webkit-backdrop-filter: blur(20px) saturate(200%) brightness(70%);
   border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow: 
     0 12px 40px rgba(0, 0, 0, 0.15),
@@ -134,9 +134,9 @@ button, input, select, textarea, .interactive {
 
 /* Thin bar variant of liquid glass - for command bar */
 .liquid-glass-bar {
-  background: rgba(0, 0, 0, 0.55) !important;
-  backdrop-filter: blur(16px) saturate(180%) brightness(75%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(75%);
+  background: rgba(0, 0, 0, 0.70) !important;
+  backdrop-filter: blur(16px) saturate(180%) brightness(70%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(70%);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 1rem;
   box-shadow: 
@@ -217,4 +217,35 @@ button, input, select, textarea, .interactive {
 /* Disabled state placeholder – slightly dimmer */
 [data-overlay-panel] :disabled::placeholder {
   color: rgba(255, 255, 255, 0.5) !important;
+}
+
+
+/* -------------------------------------------------------------
+   Custom scrollbar styling - half width
+   ------------------------------------------------------------- */
+
+/* WebKit browsers (Chrome, Safari, Edge) */
+::-webkit-scrollbar {
+  width: 4px !important;   /* Half the typical 8 px width */
+  height: 4px !important;  /* Horizontal scrollbars */
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.4);
+}
+
+/* Firefox */
+* {
+  scrollbar-width: thin;  /* Roughly half default width */
+  scrollbar-color: rgba(255, 255, 255, 0.3) rgba(255, 255, 255, 0.05);
 }
