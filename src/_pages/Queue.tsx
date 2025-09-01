@@ -33,18 +33,20 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     variant: "neutral"
   })
 
-  const [isTooltipVisible, setIsTooltipVisible] = useState(false)
+  const [settingsVisible, setSettingsVisible] = useState(false)
   const [tooltipHeight, setTooltipHeight] = useState(0)
   const contentRef = useRef<HTMLDivElement>(null)
 
   const [chatInput, setChatInput] = useState("")
   const [chatMessages, setChatMessages] = useState<{role: "user"|"gemini", text: string}[]>([])
   const [chatLoading, setChatLoading] = useState(false)
-  const [isChatOpen, setIsChatOpen] = useState(false)
   const [useDocumentContext, setUseDocumentContext] = useState(true)
   const chatInputRef = useRef<HTMLInputElement>(null)
 
   const barRef = useRef<HTMLDivElement>(null)
+
+  // Add unified overlay control
+  const [activeOverlay, setActiveOverlay] = useState<'none'|'chat'|'settings'|'newSession'|'audioResult'>('none')
 
   /* --------------------------------------------------------------
    * Feature-flag: scrollable transcript panel test mode
@@ -109,7 +111,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     setChatInput("")
     try {
       // Make sure the panel stays open even if it was closed meanwhile
-      setIsChatOpen(true)
+      setActiveOverlay('chat')
 
       // Get documents from localStorage if document context is enabled
       let documentsJson: string | undefined = undefined
@@ -159,6 +161,9 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
     setChatLoading(true)
     try {
+      // Make sure the panel stays open
+      setActiveOverlay('chat')
+      
       const prompt =
         `Please expand on this answer with more detail, examples, and actionable steps. ` +
         `Keep it concise and useful.\n\nAnswer to expand:\n${lastGemini.text}`
@@ -322,7 +327,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
       mutationObserver.disconnect()
       cleanupFunctions.forEach((cleanup) => cleanup())
     }
-  }, [isTooltipVisible, tooltipHeight])
+  }, [settingsVisible, tooltipHeight])
 
   // Seamless screenshot-to-LLM flow
   useEffect(() => {
@@ -352,28 +357,9 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
   }, [refetch]);
 
   const handleTooltipVisibilityChange = (visible: boolean, height: number) => {
-    setIsTooltipVisible(visible)
+    setSettingsVisible(visible)
     setTooltipHeight(height)
   }
-
-  const handleChatToggle = () => {
-    /**
-     * When toggling the chat panel we *only* flip the visibility flag.
-     * We intentionally avoid any "helpful" scrolling (e.g. scrollIntoView,
-     * automatic focus that forces the window to scroll, etc.) so the toolbar
-     * stays anchored in place.  
-     *
-     * The existing ResizeObserver logic will resize the invisible Electron
-     * overlay to accommodate the newly-shown chat panel without any manual
-     * scrolling or repositioning.
-     */
-    setIsChatOpen(prev => {
-      const next = !prev
-      console.log("[Queue] Chat toggled. isChatOpen =", next)
-      return next
-    })
-  }
-
 
   return (
     <div
@@ -390,7 +376,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
           className="px-2 py-1"
           ref={contentRef}
           style={{
-            paddingBottom: isTooltipVisible ? Math.max(tooltipHeight, 0) : 0
+            paddingBottom: settingsVisible ? Math.max(tooltipHeight, 0) : 0
           }}
         >
           <Toast
@@ -406,11 +392,12 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
             <QueueCommands
               screenshots={screenshots}
               onTooltipVisibilityChange={handleTooltipVisibilityChange}
-              onChatToggle={handleChatToggle}
+              activeOverlay={activeOverlay}
+              setActiveOverlay={setActiveOverlay}
             />
           </div>
           {/* Conditional Chat Interface */}
-          {isChatOpen && (
+          {activeOverlay === 'chat' && (
             chatMessages.length === 0 ? (
               /* ------------- EMPTY STATE: only input form ------------- */
               <div
@@ -419,8 +406,8 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
               >
                 {/* in-content minimize (✕) */}
                 <button
-                  onClick={() => window.electronAPI.minimizeOverlay?.()}
-                  title="Minimize"
+                  onClick={() => setActiveOverlay('none')}
+                  title="Close"
                   className="interactive"
                   style={{
                     position: 'absolute',
@@ -509,8 +496,8 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
               <div className="mt-4 w-full mx-auto liquid-glass chat-container p-4 flex flex-col relative" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
             {/* in-content minimize (✕) */}
             <button
-              onClick={() => window.electronAPI.minimizeOverlay?.()}
-              title="Minimize"
+              onClick={() => setActiveOverlay('none')}
+              title="Close"
               className="interactive"
               style={{
                 position: 'absolute',

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from "react"
 import { IoLogOutOutline } from "react-icons/io5"
-import { Dialog, DialogContent, DialogClose } from "../ui/dialog"
 
 // Helper to make assistant-like, soft-formatted text (same rules as Ask-a-question)
 function softFormat(text: string) {
@@ -33,15 +32,16 @@ interface Document {
 interface QueueCommandsProps {
   onTooltipVisibilityChange: (visible: boolean, height: number) => void
   screenshots: Array<{ path: string; preview: string }>
-  onChatToggle: () => void
+  activeOverlay: 'none'|'chat'|'settings'|'newSession'|'audioResult'
+  setActiveOverlay: React.Dispatch<React.SetStateAction<'none'|'chat'|'settings'|'newSession'|'audioResult'>>
 }
 
 const QueueCommands: React.FC<QueueCommandsProps> = ({
   onTooltipVisibilityChange,
   screenshots,
-  onChatToggle
+  activeOverlay,
+  setActiveOverlay
 }) => {
-  const [isTooltipVisible, setIsTooltipVisible] = useState(false)
   const tooltipRef = useRef<HTMLDivElement>(null)
   const [isRecording, setIsRecording] = useState(false)
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null)
@@ -75,8 +75,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const sessionPatientRef = useRef<string | null>(null)
   const sessionTemplateRef = useRef<{ instructions: string; template: string } | null>(null)
   const sessionTypeRef = useRef<"initial" | "followup" | null>(null)
-  /* ---------- New Session panel state ---------- */
-  const [newSessionOpen, setNewSessionOpen] = useState(false)
+  /* ---------- new-session input state ---------- */
   const [newSessionText, setNewSessionText] = useState("")
   const newSessionRef = useRef<HTMLDivElement>(null)
   /* loading-panel dom ref */
@@ -387,32 +386,31 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
   }, [])
 
-  // Remove all chat-related state, handlers, and the Dialog overlay from this file.
-
+  // Update tooltip visibility based on activeOverlay
   useEffect(() => {
     let tooltipHeight = 0
-    if (tooltipRef.current && isTooltipVisible) {
+    if (activeOverlay === 'settings' && tooltipRef.current) {
       tooltipHeight = tooltipRef.current.offsetHeight + 10
     }
-    onTooltipVisibilityChange(isTooltipVisible, tooltipHeight)
-  }, [isTooltipVisible])
+    onTooltipVisibilityChange(activeOverlay === 'settings', tooltipHeight)
+  }, [activeOverlay, onTooltipVisibilityChange])
 
   /* notify parent when New-Session panel opens/closes */
   useEffect(() => {
-    if (!newSessionOpen) return
+    if (activeOverlay !== 'newSession') return
     let h = 0
     if (newSessionRef.current) h = newSessionRef.current.offsetHeight + 10
     onTooltipVisibilityChange(true, h)
-  }, [newSessionOpen])
+  }, [activeOverlay, onTooltipVisibilityChange])
 
   /* notify parent while "Loading notes…" panel is shown */
   useEffect(() => {
-    if (isProcessingTranscript && !audioResult) {
+    if (isProcessingTranscript && !audioResult && activeOverlay === 'audioResult') {
       let h = 0
       if (processingRef.current) h = processingRef.current.offsetHeight + 10
       onTooltipVisibilityChange(true, h)
     }
-  }, [isProcessingTranscript, audioResult])
+  }, [isProcessingTranscript, audioResult, activeOverlay, onTooltipVisibilityChange])
 
   /* auto-scroll transcript textarea to bottom when new text lands */
   useEffect(() => {
@@ -424,19 +422,6 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       })
     }
   }, [audioResult])
-
-  // auto-close right panel when gear panel closes
-  useEffect(() => {
-    if (!isTooltipVisible) setRightPanelMode(null)
-  }, [isTooltipVisible])
-
-  const handleMouseEnter = () => {
-    setIsTooltipVisible(true)
-  }
-
-  const handleMouseLeave = () => {
-    setIsTooltipVisible(false)
-  }
 
   const handleRecordClick = async () => {
     if (!isRecording) {
@@ -511,6 +496,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     } else {
       // Stop recording
       setIsProcessingTranscript(true)
+      setActiveOverlay('audioResult') // Set active overlay to audioResult immediately
       mediaRecorder?.stop()
       setIsRecording(false)
       setMediaRecorder(null)
@@ -553,10 +539,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     sessionPatientRef.current = null
     sessionTemplateRef.current = null
     sessionTypeRef.current = null
-    // Close any open New-Session panel
-    setNewSessionOpen(false)
   }
-  // Remove handleChatSend function
 
   return (
     <div className="w-full" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
@@ -610,13 +593,10 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
             onClick={() => {
               if (isRecording) {
                 // stop current recording
-                mediaRecorder?.stop()
-                setIsRecording(false)
-                setMediaRecorder(null)
-                setIsPaused(false)
+                handleRecordClick()
               } else {
                 // open new-session panel
-                setNewSessionOpen(true)
+                setActiveOverlay('newSession')
               }
             }}
             type="button"
@@ -649,16 +629,13 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         <div className="flex items-center gap-2">
           <button
             className="bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/70 flex items-center gap-1"
-            onClick={onChatToggle}
+            onClick={() => setActiveOverlay(prev => prev === 'chat' ? 'none' : 'chat')}
             type="button"
             style={{ WebkitAppRegion: 'no-drag', fontFamily: '"Times New Roman", Times, serif' } as React.CSSProperties}
           >
             T&nbsp;Ask&nbsp;question
           </button>
         </div>
-
-        {/* Add this button in the main button row, before the separator and sign out */}
-        {/* Remove the Chat button */}
 
         {/* Question mark with tooltip */}
         <div
@@ -673,24 +650,12 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               try {
                 (window as any).overlay?.enableClick?.();
               } catch {}
-              setIsTooltipVisible(v => {
-                const next = !v;
-              /* 
-               * When opening the settings tooltip we previously called
-               * `scrollIntoView`, which caused the entire toolbar to scroll
-               * upward and disappear before the overlay resized.  That
-               * scrolling is unnecessary now because the ResizeObserver +
-               * mutation-observer pair will resize the overlay to fit the
-               * newly-visible tooltip automatically.  By removing the forced
-               * scroll we keep the toolbar locked in place.
-               */
-                return next;
-              });
+              setActiveOverlay('settings');
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault()
-                setIsTooltipVisible(v => !v)
+                setActiveOverlay('settings')
               }
             }}
             onMouseDown={(e) => e.stopPropagation()}
@@ -725,7 +690,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       </div>
 
       {/* ---------- Loading notes panel ---------- */}
-      {isProcessingTranscript && !audioResult && (
+      {isProcessingTranscript && !audioResult && activeOverlay === 'audioResult' && (
         <div
           ref={processingRef}
           className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs border border-white/18 backdrop-blur-md"
@@ -736,7 +701,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       )}
 
       {/* ---------- New Session Panel ---------- */}
-      {newSessionOpen && (
+      {activeOverlay === 'newSession' && (
         <div
           ref={newSessionRef}
           className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs border border-white/18 backdrop-blur-md relative"
@@ -745,7 +710,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         >
           <button
             type="button"
-            onClick={() => setNewSessionOpen(false)}
+            onClick={() => setActiveOverlay('none')}
             title="Close"
             className="interactive"
             style={{
@@ -790,7 +755,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     instructions: localStorage.getItem(k.instructions) || "",
                     template: localStorage.getItem(k.template) || ""
                   }
-                  setNewSessionOpen(false)
+                  setActiveOverlay('none')
                   handleRecordClick()
                 }}
                 className="px-2 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none"
@@ -808,7 +773,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     instructions: localStorage.getItem(k.instructions) || "",
                     template: localStorage.getItem(k.template) || ""
                   }
-                  setNewSessionOpen(false)
+                  setActiveOverlay('none')
                   handleRecordClick()
                 }}
                 className="px-2 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none"
@@ -822,7 +787,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       )}
 
       {/* ---------- Settings panel (gear) ---------- */}
-      {isTooltipVisible && (
+      {activeOverlay === 'settings' && (
         <div
           ref={tooltipRef}
           className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs border border-white/18 backdrop-blur-md relative"
@@ -832,7 +797,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
           {/* close settings ✕ */}
           <button
             type="button"
-            onClick={() => setIsTooltipVisible(false)}
+            onClick={() => setActiveOverlay('none')}
             title="Close"
             className="interactive"
             style={{
@@ -1277,15 +1242,15 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       )}
 
       {/* Audio Result Display */}
-      {audioResult && (
+      {audioResult && activeOverlay === 'audioResult' && (
         <div
           className="mt-2 p-3 liquid-glass chat-container rounded text-white text-xs max-w-md border border-white/18 backdrop-blur-md relative"
           style={{ lineHeight: "1.4" }}
         >
           {/* in-content minimize (✕) */}
           <button
-            onClick={resetSession}
-            title="Minimize"
+            onClick={() => setActiveOverlay('none')}
+            title="Close"
             className="interactive"
             style={{
               position: 'absolute',
@@ -1346,11 +1311,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               {copiedTranscript ? "Copied" : "Copy"}
             </button>
           </div>
-
         </div>
       )}
-      {/* Chat Dialog Overlay */}
-      {/* Remove the Dialog component */}
     </div>
   )
 }
