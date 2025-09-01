@@ -124,7 +124,15 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
         }
       }
 
-      const raw = await window.electronAPI.invoke("gemini-chat", chatInput, documentsJson)
+      // Pull user-configured chat directions from localStorage
+      const chatDirections =
+        localStorage.getItem("chat:directions") || undefined
+
+      const raw = await window.electronAPI.invoke(
+        "gemini-chat",
+        chatInput,
+        { documentsJson, chatDirections }
+      )
       console.log("[Queue] gemini-chat response:", raw)
 
       // Gemini should return a string, but stringify defensively
@@ -155,7 +163,15 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
         `Please expand on this answer with more detail, examples, and actionable steps. ` +
         `Keep it concise and useful.\n\nAnswer to expand:\n${lastGemini.text}`
 
-      const raw = await window.electronAPI.invoke("gemini-chat", prompt)
+      // Include any saved chat directions in the options object
+      const chatDirections =
+        localStorage.getItem("chat:directions") || undefined
+
+      const raw = await window.electronAPI.invoke(
+        "gemini-chat",
+        prompt,
+        { chatDirections }
+      )
       const response = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)
 
       setChatMessages(msgs => [...msgs, { role: "gemini", text: response }])

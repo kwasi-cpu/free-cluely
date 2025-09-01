@@ -112,18 +112,28 @@ export function initializeIpcHandlers(appState: AppState): void {
        *   message        – User’s question or prompt
        *   documentsJson? – Optional JSON string of uploaded docs used to
        *                    enrich the prompt with relevant context.
+       *   chatDirections?– Optional system-prompt override coming from
+       *                    Chat Settings in the renderer.
        * ------------------------------------------------------------------ */
-      const documentsJson = (event as any).senderFrame?.args?.[2] ?? undefined
+      const options =
+        ((event as unknown as { senderFrame?: { args?: any[] } }).senderFrame
+          ?.args?.[2] as
+          | { documentsJson?: string; chatDirections?: string }
+          | undefined) ?? undefined
+
+      const documentsJson = options?.documentsJson
+      const chatDirections = options?.chatDirections
 
       // Debug trace inbound request
       console.log("[ipc] gemini-chat invoked with:", message)
       if (documentsJson) console.log("[ipc] documents provided: yes")
+      if (chatDirections) console.log("[ipc] custom chat directions: yes")
 
       // Use the new helper that supports document context
       const result =
         await appState.processingHelper
           .getLLMHelper()
-          .chatWithAI(message, documentsJson)
+          .chatWithAI(message, documentsJson, chatDirections)
 
       // Debug trace outbound response
       console.log(

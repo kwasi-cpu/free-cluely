@@ -56,10 +56,12 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<
-    null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts" | "uploadDocuments"
+    null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts" | "uploadDocuments" | "chatSettings"
   >(null)
   const [instructionsText, setInstructionsText] = useState("")
   const [templateText, setTemplateText] = useState("")
+  /* ---------- chat directions state ---------- */
+  const [chatDirections, setChatDirections] = useState("")
   /* ---------- previous-notes state ---------- */
   // Replace single text state with notes array and selection
   const [notes, setNotes] = useState<Note[]>([])
@@ -98,7 +100,10 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       template: "template:followup:body"
     },
     previousNotes: "previousNotes:list", // Changed from "previousNotes:content"
-    documents: "uploadedDocuments:list" // Add this line
+    documents: "uploadedDocuments:list", // Add this line
+    chat: {
+      directions: "chat:directions"
+    }
   } as const
 
   // Function to get the currently selected note
@@ -114,7 +119,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   }
 
   const handleSaveTemplate = () => {
-    if (!rightPanelMode) return
+    // Only intake / follow-up panels have a template & instructions pair.
+    if (rightPanelMode !== "intake" && rightPanelMode !== "followup") return
     const k = STORAGE_KEYS[rightPanelMode]
     try {
       localStorage.setItem(k.instructions, instructionsText)
@@ -125,7 +131,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   }
 
   const handleLoadTemplate = () => {
-    if (!rightPanelMode) return
+    // Only intake / follow-up panels have a template & instructions pair.
+    if (rightPanelMode !== "intake" && rightPanelMode !== "followup") return
     const k = STORAGE_KEYS[rightPanelMode]
     try {
       setInstructionsText(localStorage.getItem(k.instructions) || "")
@@ -135,10 +142,31 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
   }
 
+  /* ---------- chat directions persistence helpers ---------- */
+  const handleSaveChatDirections = () => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.chat.directions, chatDirections)
+    } catch {
+      /* ignore quota / private-mode errors */
+    }
+  }
+
+  const handleLoadChatDirections = () => {
+    try {
+      setChatDirections(localStorage.getItem(STORAGE_KEYS.chat.directions) || "")
+    } catch {
+      /* ignore */
+    }
+  }
+
   /* auto-load whenever a mode becomes active */
   useEffect(() => {
     if (!rightPanelMode) return
-    handleLoadTemplate()
+    if (rightPanelMode === "chatSettings") {
+      handleLoadChatDirections()
+    } else {
+      handleLoadTemplate()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rightPanelMode])
 
@@ -900,6 +928,21 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Chat Settings section - ADD THIS NEW SECTION */}
+              <div className="space-y-2">
+                <h3 className="font-medium">Chat Settings</h3>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("chatSettings")}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors text-left"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    Chat Settings
+                  </button>
+                </div>
+              </div>
             </div>
           ) : (
             /* Template editor panel */
@@ -913,6 +956,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   ? "Keyboard Shortcuts"
                   : rightPanelMode === "uploadDocuments"
                   ? "Upload Documents"
+                  : rightPanelMode === "chatSettings"
+                  ? "Chat Settings"
                   : "Previous Notes"}
               </div>
               {/* Save / Load actions with Back button */}
@@ -928,22 +973,45 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                 <div className="flex gap-2">
                   {rightPanelMode !== "previousNotes" && rightPanelMode !== "keyboardShortcuts" && rightPanelMode !== "uploadDocuments" ? (
                     <>
-                      <button
-                        type="button"
-                        onClick={handleLoadTemplate}
-                        className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
-                        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                      >
-                        Load
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSaveTemplate}
-                        className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
-                        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                      >
-                        Save
-                      </button>
+                      {rightPanelMode === "chatSettings" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleLoadChatDirections}
+                            className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                          >
+                            Load
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveChatDirections}
+                            className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                          >
+                            Save
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleLoadTemplate}
+                            className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                          >
+                            Load
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveTemplate}
+                            className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                          >
+                            Save
+                          </button>
+                        </>
+                      )}
                     </>
                   ) : (
                     /* view-only: no save button for Previous Notes or Keyboard Shortcuts */
@@ -1159,6 +1227,20 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                       </span>
                     </div>
                   )}
+                </div>
+              ) : rightPanelMode === "chatSettings" ? (
+                /* Chat Settings panel */
+                <div>
+                  <div className="text-[11px] text-white/70 mb-1">
+                    Chat Directions
+                  </div>
+                  <textarea
+                    value={chatDirections}
+                    onChange={(e) => setChatDirections(e.target.value)}
+                    className="w-full min-h-[240px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none focus:ring-1 focus:ring-white/30 border border-white/20 shadow-inner"
+                    placeholder="Write directions that guide how AI chat should respond..."
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  />
                 </div>
               ) : (
                 /* Template editor panel */

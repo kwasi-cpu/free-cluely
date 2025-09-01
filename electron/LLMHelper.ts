@@ -409,10 +409,13 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
    * @param message        User’s question or prompt.
    * @param documentsJson  Optional JSON string with uploaded documents for
    *                       context enrichment.
+   * @param chatDirections Optional system-prompt override provided by the
+   *                       renderer’s Chat Settings panel.
    */
   public async chatWithAI(
     message: string,
-    documentsJson?: string
+    documentsJson?: string,
+    chatDirections?: string
   ): Promise<string> {
     try {
       let docContext = ""
@@ -429,12 +432,18 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
           )}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
         : this.normalizeUserMessage(message)
 
+      /* ---------- build messages ---------- */
+      const messages: Array<{ role: "system" | "user"; content: string }> = []
+
+      if (chatDirections && chatDirections.trim().length) {
+        messages.push({ role: "system", content: chatDirections.trim() })
+      }
+
+      messages.push({ role: "user", content: userMsg })
+
       const result = await this.client.chat.completions.create({
         model: "gpt-4o-mini",
-        messages: [
-          { role: "system", content: this.chatSystemPrompt },
-          { role: "user", content: userMsg }
-        ],
+        messages,
         /* allow very long answers if needed */
         max_tokens: 3000
       })
@@ -453,12 +462,13 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
   // eslint-disable-next-line @typescript-eslint/naming-convention
   public async chatWithGemini(
     message: string,
-    documentsJson?: string
+    documentsJson?: string,
+    chatDirections?: string
   ): Promise<string> {
     console.warn(
       "[LLMHelper] chatWithGemini() is deprecated – use chatWithAI() instead."
     )
-    return this.chatWithAI(message, documentsJson)
+    return this.chatWithAI(message, documentsJson, chatDirections)
   }
 
   /**
