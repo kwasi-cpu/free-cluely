@@ -528,11 +528,11 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                   } mb-3`}
                 >
                   <div
-                    className={`max-w-[80%] px-3 py-1.5 rounded-xl text-xs shadow-md backdrop-blur-sm border ${
+                    className={`${
                       msg.role === "user"
-                        ? "bg-gray-700/80 text-gray-100 ml-12 border-gray-600/40"
-                        : "bg-gray-800/85 text-white mr-12 border-gray-700/50"
-                    }`}
+                        ? "max-w-[80%] ml-12 bg-gray-700/80 text-gray-100 border-gray-600/40"
+                        : "w-full bg-gray-800/85 text-white border-gray-700/50"
+                    } px-3 py-1.5 rounded-xl text-xs shadow-md backdrop-blur-sm border`}
                     style={msg.role === "gemini" ? 
                       { whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: '1.4' } : 
                       { wordBreak: "break-word", lineHeight: "1.4" }
