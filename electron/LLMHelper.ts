@@ -105,40 +105,209 @@ Tone must be natural, human, and conversational
     documentsJson: string
   ): Promise<string> {
     try {
-      const docs = JSON.parse(documentsJson)
+      const docs: Array<{ id?: string; name: string; content: string }> =
+        JSON.parse(documentsJson)
       if (!Array.isArray(docs) || docs.length === 0) return ""
 
-      // ---------- simple keyword-match relevance ----------
-      const keywords = query
+      /* -----------------------------------------------------------
+       * 1) Keyword-window retrieval
+       * ----------------------------------------------------------- */
+      const qTokens = query
         .toLowerCase()
         .split(/\s+/)
-        .filter(w => w.length > 3)
+        .map(t => this.stem(t))
+        .filter(t => t.length >= 2)
 
-      const scored = docs.map((d: any) => {
-        const txt = (d.content || "").toLowerCase()
-        const matches = keywords.filter(k => txt.includes(k)).length
-        const score = matches / Math.max(keywords.length, 1)
-        return { ...d, score }
+      type Window = {
+        doc: any
+        start: number
+        end: number
+        score: number
+      }
+      const kwWindows: Window[] = []
+
+      docs.forEach(doc => {
+        const txt = (doc.content || "").toLowerCase()
+        qTokens.forEach(tok => {
+          let idx = txt.indexOf(tok)
+          while (idx !== -1) {
+            const wStart = Math.max(0, idx - 400)
+            const wEnd = Math.min(txt.length, idx + tok.length + 400)
+            kwWindows.push({ doc, start: wStart, end: wEnd, score: 1 })
+            idx = txt.indexOf(tok, idx + tok.length)
+          }
+        })
       })
 
-      const top = scored
-        .filter((d: any) => d.score > 0)
-        .sort((a: any, b: any) => b.score - a.score)
-        .slice(0, 3)
-
-      if (top.length === 0) return ""
-
-      let context = "Information from your documents:\n\n"
-      top.forEach((d: any) => {
-        const snip =
-          d.content.length > 1000 ? d.content.slice(0, 1000) + "…" : d.content
-        context += `[Document: ${d.name}]\n${snip}\n\n`
+      // merge overlapping windows in same doc
+      kwWindows.sort((a, b) =>
+        a.doc.name === b.doc.name ? a.start - b.start : a.doc.name.localeCompare(b.doc.name)
+      )
+      const merged: Window[] = []
+      kwWindows.forEach(w => {
+        const last = merged[merged.length - 1]
+        if (
+          last &&
+          last.doc === w.doc &&
+          w.start <= last.end + 50 /* small gap tolerance */
+        ) {
+          last.end = Math.max(last.end, w.end)
+          last.score += w.score
+        } else {
+          merged.push({ ...w })
+        }
       })
-      return context.trim()
+
+      // compute density score
+      merged.forEach(w => {
+        const len = w.end - w.start
+        w.score = w.score / Math.max(len, 1)
+      })
+
+      merged.sort((a, b) => b.score - a.score)
+      const topKeyword = merged.slice(0, 8)
+
+      /* -----------------------------------------------------------
+       * 2) Embedding retrieval (best-effort fallback)
+       * ----------------------------------------------------------- */
+      type Chunk = { doc: any; start: number; end: number; emb?: number[]; score?: number }
+      const embChunks: Chunk[] = []
+      try {
+        // build chunks
+        docs.forEach(doc => {
+          const pieces = this.chunkText(doc.content || "", 800, 200)
+          pieces.forEach(({ start, end }) =>
+            embChunks.push({ doc, start, end })
+          )
+        })
+
+        // embed query
+        const qEmb =
+          (
+            await this.client.embeddings.create({
+              model: "text-embedding-3-small",
+              input: [query]
+            })
+          ).data[0].embedding ?? []
+
+        // embed chunks in batches of 96 (rate-limit safe)
+        for (let i = 0; i < embChunks.length; i += 96) {
+          const batch = embChunks.slice(i, i + 96)
+          const texts = batch.map(c =>
+            (c.doc.content || "").slice(c.start, c.end)
+          )
+          const resp = await this.client.embeddings.create({
+            model: "text-embedding-3-small",
+            input: texts
+          })
+          resp.data.forEach((ed, idx) => {
+            batch[idx].emb = ed.embedding
+            batch[idx].score = this.cosineSim(qEmb, ed.embedding)
+          })
+        }
+
+        embChunks.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+      } catch (e) {
+        console.warn("[LLMHelper] embedding retrieval failed:", e)
+      }
+
+      const topEmb = embChunks.slice(0, 8)
+
+      /* -----------------------------------------------------------
+       * 3) Fusion + dedupe
+       * ----------------------------------------------------------- */
+      const combined: Array<{ doc: any; start: number; end: number; score: number }> =
+        []
+      topKeyword.forEach((w, idx) =>
+        combined.push({ ...w, score: 1 / (idx + 1) })
+      )
+      topEmb.forEach((c, idx) =>
+        combined.push({
+          doc: c.doc,
+          start: c.start,
+          end: c.end,
+          score: 1 / (idx + 1)
+        })
+      )
+
+      // dedupe overlapping spans within same doc (200-char tolerance)
+      combined.sort((a, b) =>
+        a.doc.name === b.doc.name ? a.start - b.start : a.doc.name.localeCompare(b.doc.name)
+      )
+      const deduped: typeof combined = []
+      combined.forEach(c => {
+        const last = deduped[deduped.length - 1]
+        if (
+          last &&
+          last.doc === c.doc &&
+          c.start <= last.end + 200
+        ) {
+          // keep higher score segment
+          if (c.score > last.score) {
+            last.start = c.start
+            last.end = c.end
+            last.score = c.score
+          }
+        } else {
+          deduped.push({ ...c })
+        }
+      })
+
+      // sort by fused score desc
+      deduped.sort((a, b) => b.score - a.score)
+
+      /* -----------------------------------------------------------
+       * 4) Build context string (≤3500 chars)
+       * ----------------------------------------------------------- */
+      let context = ""
+      let total = 0
+      for (const sn of deduped) {
+        const snippet = sn.doc.content.slice(sn.start, sn.end).trim()
+        const header = `[Document: ${sn.doc.name}]\n`
+        if (total + header.length + snippet.length + 2 > 3500) break
+        context += header + snippet + "\n\n"
+        total = context.length
+      }
+
+      if (!context.trim()) return ""
+      return "Information from your documents:\n\n" + context.trim()
     } catch (err) {
       console.error("Error parsing documents for context:", err)
       return ""
     }
+  }
+
+  /* ------------------------ helper utils ----------------------- */
+  private stem(w: string): string {
+    return w
+      .replace(/(ing|ed|es|s)$/i, "")
+      .replace(/[^a-z0-9]/g, "")
+  }
+
+  private chunkText(
+    txt: string,
+    size = 800,
+    overlap = 200
+  ): Array<{ start: number; end: number }> {
+    const res: Array<{ start: number; end: number }> = []
+    for (let i = 0; i < txt.length; i += size - overlap) {
+      res.push({ start: i, end: Math.min(txt.length, i + size) })
+      if (i + size >= txt.length) break
+    }
+    return res
+  }
+
+  private cosineSim(a: number[], b: number[]): number {
+    if (!a.length || !b.length) return 0
+    let dot = 0,
+      aMag = 0,
+      bMag = 0
+    for (let i = 0; i < a.length && i < b.length; i++) {
+      dot += a[i] * b[i]
+      aMag += a[i] * a[i]
+      bMag += b[i] * b[i]
+    }
+    return dot / (Math.sqrt(aMag) * Math.sqrt(bMag) + 1e-8)
   }
 
   public async extractProblemFromImages(imagePaths: string[]) {
