@@ -103,7 +103,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   })
 
-  ipcMain.handle("gemini-chat", async (event, message: string) => {
+  ipcMain.handle(
+    "gemini-chat",
+    async (
+      _event,
+      message: string,
+      options?: { documentsJson?: string; chatDirections?: string }
+    ) => {
     try {
       /* ------------------------------------------------------------------
        * Chat endpoint – kept as `"gemini-chat"` for backward-compat
@@ -115,12 +121,6 @@ export function initializeIpcHandlers(appState: AppState): void {
        *   chatDirections?– Optional system-prompt override coming from
        *                    Chat Settings in the renderer.
        * ------------------------------------------------------------------ */
-      const options =
-        ((event as unknown as { senderFrame?: { args?: any[] } }).senderFrame
-          ?.args?.[2] as
-          | { documentsJson?: string; chatDirections?: string }
-          | undefined) ?? undefined
-
       const documentsJson = options?.documentsJson
       const chatDirections = options?.chatDirections
 
