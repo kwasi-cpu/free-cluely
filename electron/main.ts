@@ -10,6 +10,7 @@ import { WindowHelper } from "./WindowHelper"
 import { ScreenshotHelper } from "./ScreenshotHelper"
 import { ShortcutsHelper } from "./shortcuts"
 import { ProcessingHelper } from "./ProcessingHelper"
+import { MCPManager } from "./MCPManager"
 
 export class AppState {
   private static instance: AppState | null = null
@@ -18,6 +19,7 @@ export class AppState {
   private screenshotHelper: ScreenshotHelper
   public shortcutsHelper: ShortcutsHelper
   public processingHelper: ProcessingHelper
+  private mcpManager: MCPManager
   private tray: Tray | null = null
 
   // View management
@@ -63,6 +65,9 @@ export class AppState {
 
     // Initialize ShortcutsHelper
     this.shortcutsHelper = new ShortcutsHelper(this)
+
+    // Initialize MCP Manager (clinical protocols integration)
+    this.mcpManager = new MCPManager()
   }
 
   public static getInstance(): AppState {
@@ -108,6 +113,11 @@ export class AppState {
 
   public getExtraScreenshotQueue(): string[] {
     return this.screenshotHelper.getExtraScreenshotQueue()
+  }
+
+  // ---------- MCP Manager ----------
+  public getMCPManager(): MCPManager {
+    return this.mcpManager
   }
 
   // Window management methods

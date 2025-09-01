@@ -43,6 +43,10 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
   const [useDocumentContext, setUseDocumentContext] = useState(true)
   const chatInputRef = useRef<HTMLInputElement>(null)
 
+  // MCP state
+  const [mcpEnabled, setMcpEnabled] = useState(false)
+  const [mcpRoot, setMcpRoot] = useState("")
+
   const barRef = useRef<HTMLDivElement>(null)
 
   // Add unified overlay control
@@ -74,6 +78,18 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
       refetchOnMount: true
     }
   )
+
+  // Load MCP settings on component mount
+  useEffect(() => {
+    try {
+      const enabled = localStorage.getItem("mcp:enabled") === "true"
+      const root = localStorage.getItem("mcp:root") || ""
+      setMcpEnabled(enabled)
+      setMcpRoot(root)
+    } catch (error) {
+      console.error("Error loading MCP settings:", error)
+    }
+  }, [])
 
   const showToast = (
     title: string,
@@ -113,27 +129,48 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
       // Make sure the panel stays open even if it was closed meanwhile
       setActiveOverlay('chat')
 
-      // Get documents from localStorage if document context is enabled
-      let documentsJson: string | undefined = undefined
+      // Pull user-configured chat directions from localStorage
+      const chatDirections =
+        localStorage.getItem("chat:directions") || undefined
+
+      // Options for the chat API call
+      const options: {
+        documentsJson?: string;
+        chatDirections?: string;
+        protocolSnippetsJson?: string;
+      } = { chatDirections }
+
+      // Check if we should use MCP search or regular document context
       if (useDocumentContext) {
+        if (mcpEnabled && mcpRoot) {
+          // Use MCP search for clinical protocols
+          try {
+            const results = await window.electronAPI.mcpSearchDocs(chatInput)
+            if (results && results.length > 0) {
+              // We have protocol matches, include them in the request
+              options.protocolSnippetsJson = JSON.stringify(results)
+              console.log("[Queue] Using MCP protocol snippets:", results.length)
+            }
+          } catch (err) {
+            console.error("Error searching MCP protocols:", err)
+          }
+        }
+
+        // Always include regular document context as well
         try {
           const documents = localStorage.getItem("uploadedDocuments:list")
           if (documents) {
-            documentsJson = documents
+            options.documentsJson = documents
           }
         } catch (err) {
           console.error("Error getting documents for context:", err)
         }
       }
 
-      // Pull user-configured chat directions from localStorage
-      const chatDirections =
-        localStorage.getItem("chat:directions") || undefined
-
       const raw = await window.electronAPI.invoke(
         "gemini-chat",
         chatInput,
-        { documentsJson, chatDirections }
+        options
       )
       console.log("[Queue] gemini-chat response:", raw)
 

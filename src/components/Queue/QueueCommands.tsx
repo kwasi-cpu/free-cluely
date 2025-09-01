@@ -56,7 +56,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<
-    null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts" | "uploadDocuments" | "chatSettings"
+    null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts" | "uploadDocuments" | "chatSettings" | "mcpSettings"
   >(null)
   const [instructionsText, setInstructionsText] = useState("")
   const [templateText, setTemplateText] = useState("")
@@ -80,6 +80,9 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const newSessionRef = useRef<HTMLDivElement>(null)
   /* loading-panel dom ref */
   const processingRef = useRef<HTMLDivElement>(null)
+  /* ---------- MCP state ---------- */
+  const [mcpEnabled, setMcpEnabled] = useState(false)
+  const [mcpRoot, setMcpRoot] = useState("")
 
   /* --------------------------------------------------------------
    * Feature-flag: scrollable transcript panel test mode
@@ -102,6 +105,10 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     documents: "uploadedDocuments:list", // Add this line
     chat: {
       directions: "chat:directions"
+    },
+    mcp: {
+      enabled: "mcp:enabled",
+      root: "mcp:root"
     }
   } as const
 
@@ -158,11 +165,77 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
   }
 
+  /* ---------- MCP settings persistence helpers ---------- */
+  const handleLoadMcpSettings = () => {
+    try {
+      const enabled = localStorage.getItem(STORAGE_KEYS.mcp.enabled) === "true"
+      const root = localStorage.getItem(STORAGE_KEYS.mcp.root) || ""
+      setMcpEnabled(enabled)
+      setMcpRoot(root)
+    } catch {
+      /* ignore errors */
+    }
+  }
+
+  const handleSaveMcpSettings = () => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.mcp.enabled, mcpEnabled.toString())
+      localStorage.setItem(STORAGE_KEYS.mcp.root, mcpRoot)
+      
+      // Configure MCP in the main process
+      window.electronAPI.mcpSetConfig({
+        enabled: mcpEnabled,
+        root: mcpRoot
+      }).catch(err => console.error("Error configuring MCP:", err))
+    } catch {
+      /* ignore quota / private-mode errors */
+    }
+  }
+
+  const handleChooseMcpRoot = async () => {
+    try {
+      const selectedPath = await window.electronAPI.mcpChooseRoot()
+      if (selectedPath) {
+        setMcpRoot(selectedPath)
+        // Save settings immediately when folder is selected
+        localStorage.setItem(STORAGE_KEYS.mcp.root, selectedPath)
+        
+        // Configure MCP with new root
+        if (mcpEnabled) {
+          window.electronAPI.mcpSetConfig({
+            enabled: mcpEnabled,
+            root: selectedPath
+          }).catch(err => console.error("Error configuring MCP:", err))
+        }
+      }
+    } catch (err) {
+      console.error("Error choosing MCP root:", err)
+    }
+  }
+
+  const handleToggleMcp = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const enabled = e.target.checked
+    setMcpEnabled(enabled)
+    
+    // Save and configure immediately when toggled
+    localStorage.setItem(STORAGE_KEYS.mcp.enabled, enabled.toString())
+    
+    // Only configure if we have a root path
+    if (mcpRoot) {
+      window.electronAPI.mcpSetConfig({
+        enabled,
+        root: mcpRoot
+      }).catch(err => console.error("Error configuring MCP:", err))
+    }
+  }
+
   /* auto-load whenever a mode becomes active */
   useEffect(() => {
     if (!rightPanelMode) return
     if (rightPanelMode === "chatSettings") {
       handleLoadChatDirections()
+    } else if (rightPanelMode === "mcpSettings") {
+      handleLoadMcpSettings()
     } else {
       handleLoadTemplate()
     }
@@ -321,11 +394,24 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     console.log("Processing file:", file.name, file.type, file.size);
     const reader = new FileReader();
     
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         console.log("File read successful");
         const content = event.target?.result as string;
         console.log("Content length:", content.length);
+        
+        // Check if MCP is enabled and has a root path
+        if (mcpEnabled && mcpRoot) {
+          // Save to MCP root directly
+          const result = await window.electronAPI.mcpSaveUpload(file.name, content);
+          if (result.success) {
+            console.log("Document saved to MCP root:", result.path);
+          } else {
+            console.error("Failed to save document to MCP:", result.error);
+          }
+        }
+        
+        // Always save metadata to localStorage for the UI
         const newDocument = {
           id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
           name: file.name,
@@ -340,7 +426,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         
         // Save to localStorage
         localStorage.setItem(STORAGE_KEYS.documents, JSON.stringify(updatedDocuments));
-        console.log("Document saved successfully");
+        console.log("Document metadata saved to localStorage");
         
         // Reset file input
         if (fileInputRef.current) {
@@ -381,8 +467,11 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         const parsedNotes = JSON.parse(savedNotes)
         setNotes(Array.isArray(parsedNotes) ? parsedNotes : [])
       }
+      
+      // Load MCP settings on mount
+      handleLoadMcpSettings()
     } catch (error) {
-      console.error("Error loading notes on mount:", error)
+      console.error("Error loading data on mount:", error)
     }
   }, [])
 
@@ -841,7 +930,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                 </div>
               </div>
               
-              {/* Upload Documents section - ADD THIS NEW SECTION */}
+              {/* Upload Documents section */}
               <div className="space-y-2">
                 <h3 className="font-medium">Upload Documents</h3>
                 <div className="flex flex-col gap-2">
@@ -852,6 +941,21 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
                   >
                     Upload & View Documents
+                  </button>
+                </div>
+              </div>
+              
+              {/* Clinical Protocols (MCP) section */}
+              <div className="space-y-2">
+                <h3 className="font-medium">Clinical Protocols (MCP)</h3>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("mcpSettings")}
+                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors text-left"
+                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                  >
+                    Configure Clinical Protocols
                   </button>
                 </div>
               </div>
@@ -894,7 +998,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                 </div>
               </div>
 
-              {/* Chat Settings section - ADD THIS NEW SECTION */}
+              {/* Chat Settings section */}
               <div className="space-y-2">
                 <h3 className="font-medium">Chat Settings</h3>
                 <div className="flex flex-col gap-2">
@@ -923,6 +1027,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   ? "Upload Documents"
                   : rightPanelMode === "chatSettings"
                   ? "Chat Settings"
+                  : rightPanelMode === "mcpSettings"
+                  ? "Clinical Protocols (MCP)"
                   : "Previous Notes"}
               </div>
               {/* Save / Load actions with Back button */}
@@ -936,7 +1042,10 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   Back
                 </button>
                 <div className="flex gap-2">
-                  {rightPanelMode !== "previousNotes" && rightPanelMode !== "keyboardShortcuts" && rightPanelMode !== "uploadDocuments" ? (
+                  {rightPanelMode !== "previousNotes" && 
+                   rightPanelMode !== "keyboardShortcuts" && 
+                   rightPanelMode !== "uploadDocuments" &&
+                   rightPanelMode !== "mcpSettings" ? (
                     <>
                       {rightPanelMode === "chatSettings" ? (
                         <>
@@ -978,6 +1087,15 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                         </>
                       )}
                     </>
+                  ) : rightPanelMode === "mcpSettings" ? (
+                    <button
+                      type="button"
+                      onClick={handleSaveMcpSettings}
+                      className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                    >
+                      Save
+                    </button>
                   ) : (
                     /* view-only: no save button for Previous Notes or Keyboard Shortcuts */
                     null
@@ -1042,6 +1160,68 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     </p>
                   </div>
                 </div>
+              ) : rightPanelMode === "mcpSettings" ? (
+                /* MCP Settings panel */
+                <div className="space-y-3">
+                  {/* Enable MCP toggle */}
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        id="mcp-enabled"
+                        checked={mcpEnabled}
+                        onChange={handleToggleMcp}
+                        className="h-3 w-3 rounded accent-gray-600"
+                        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                      />
+                      <label htmlFor="mcp-enabled" className="cursor-pointer">
+                        Use clinical protocols (MCP)
+                      </label>
+                    </div>
+                    <p className="text-[10px] text-white/70 ml-5">
+                      Enable to search your clinical protocols when asking questions
+                    </p>
+                  </div>
+
+                  {/* Folder path input and button */}
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-white/70">
+                      Clinical Protocols Folder
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={mcpRoot}
+                        readOnly
+                        className="flex-1 rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white placeholder-white/60 text-xs focus:outline-none border border-white/20"
+                        placeholder="No folder selected"
+                        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleChooseMcpRoot}
+                        className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors whitespace-nowrap"
+                        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                      >
+                        Choose folder
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-white/70">
+                      This folder will store your clinical protocols and uploaded documents
+                    </p>
+                  </div>
+
+                  {/* Status information */}
+                  <div className="mt-4 p-2 rounded-md bg-white/5 border border-white/10">
+                    <p className="text-[11px] text-white/80">
+                      {mcpEnabled && mcpRoot 
+                        ? "MCP is enabled. Documents will be saved to the selected folder."
+                        : mcpEnabled 
+                          ? "MCP is enabled but no folder is selected. Please choose a folder."
+                          : "MCP is disabled. Enable it to use your clinical protocols."}
+                    </p>
+                  </div>
+                </div>
               ) : rightPanelMode === "uploadDocuments" ? (
                 /* Upload Documents panel */
                 <div>
@@ -1051,7 +1231,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     type="file"
                     onChange={handleDocumentUpload}
                     style={{ display: 'none' }}
-                    accept=".txt,.md,.js,.ts,.tsx,.jsx,.html,.css,.json,.yaml,.yml"
+                    accept=".txt,.md,.js,.ts,.tsx,.jsx,.html,.css,.json,.yaml,.yml,.pdf,.xml"
                   />
                   
                   {/* Upload button */}
@@ -1063,6 +1243,11 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     >
                       Upload New Document
                     </button>
+                    {mcpEnabled && mcpRoot && (
+                      <p className="text-[10px] text-white/70 mt-1">
+                        Documents will be saved to your clinical protocols folder
+                      </p>
+                    )}
                   </div>
                   
                   {/* Document list and viewer */}

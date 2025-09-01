@@ -4,6 +4,7 @@ import { ToastViewport } from "@radix-ui/react-toast"
 import { useEffect, useRef, useState } from "react"
 import Solutions from "./_pages/Solutions"
 import { QueryClient, QueryClientProvider } from "react-query"
+import AppInitMCP from "./_pages/AppInitMCP"
 
 console.log("[overlay] App.tsx file loaded");
 
@@ -52,6 +53,25 @@ declare global {
       quitApp: () => Promise<void>
       invoke: (channel: string, ...args: any[]) => Promise<any>
       minimizeOverlay?: () => Promise<void>
+
+      /* ------------- MCP (clinical protocols) ------------- */
+      mcpChooseRoot: () => Promise<string | null>
+      mcpSetConfig: (cfg: { enabled: boolean; root: string }) => Promise<{ success: true }>
+      mcpSaveUpload: (
+        name: string,
+        content: string
+      ) => Promise<{ success: boolean; path?: string; error?: string }>
+      mcpSearchDocs: (
+        query: string
+      ) => Promise<
+        Array<{
+          file: string
+          snippet: string
+          startLine?: number
+          endLine?: number
+          score: number
+        }>
+      >
     }
   }
 }
@@ -192,6 +212,9 @@ const App: React.FC = () => {
       } as React.CSSProperties}
       data-overlay-panel="true"
     >
+
+      {/* Auto-start MCP if enabled */}
+      <AppInitMCP />
 
       <QueryClientProvider client={queryClient}>
         <ToastProvider>

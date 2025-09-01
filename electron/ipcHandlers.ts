@@ -1,6 +1,6 @@
 // ipcHandlers.ts
 
-import { ipcMain, app } from "electron"
+import { ipcMain, app, dialog } from "electron"
 import { AppState } from "./main"
 
 export function initializeIpcHandlers(appState: AppState): void {
@@ -108,7 +108,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     async (
       _event,
       message: string,
-      options?: { documentsJson?: string; chatDirections?: string }
+      options?: {
+        documentsJson?: string
+        chatDirections?: string
+        protocolSnippetsJson?: string
+      }
     ) => {
     try {
       /* ------------------------------------------------------------------
@@ -123,17 +127,19 @@ export function initializeIpcHandlers(appState: AppState): void {
        * ------------------------------------------------------------------ */
       const documentsJson = options?.documentsJson
       const chatDirections = options?.chatDirections
+      const protocolSnippetsJson = options?.protocolSnippetsJson
 
       // Debug trace inbound request
       console.log("[ipc] gemini-chat invoked with:", message)
       if (documentsJson) console.log("[ipc] documents provided: yes")
       if (chatDirections) console.log("[ipc] custom chat directions: yes")
+      if (protocolSnippetsJson) console.log("[ipc] protocol snippets: yes")
 
       // Use the new helper that supports document context
       const result =
         await appState.processingHelper
           .getLLMHelper()
-          .chatWithAI(message, documentsJson, chatDirections)
+          .chatWithAI(message, documentsJson, chatDirections, protocolSnippetsJson)
 
       // Debug trace outbound response
       console.log(
@@ -187,5 +193,41 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Minimize overlay to its minimum height (40 px)
   ipcMain.handle("minimize-overlay", async () => {
     appState.minimizeOverlay()
+  })
+
+  /* ------------------------------------------------------------------
+   * Model Context Protocol (MCP) integration
+   * ------------------------------------------------------------------ */
+
+  // Choose (or change) the clinical-protocols root folder
+  ipcMain.handle("mcp-choose-root", async () => {
+    const res = await dialog.showOpenDialog({
+      title: "Select Clinical Protocols Folder",
+      properties: ["openDirectory", "createDirectory"]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    return res.filePaths[0]
+  })
+
+  // Enable/disable + configure MCP (auto-starts server if enabled)
+  ipcMain.handle(
+    "mcp-set-config",
+    async (_e, cfg: { enabled: boolean; root: string }) => {
+      await appState.getMCPManager().configure(cfg)
+      return { success: true }
+    }
+  )
+
+  // Save an uploaded document to MCP root (called from renderer)
+  ipcMain.handle(
+    "mcp-save-upload",
+    async (_e, name: string, content: string) => {
+      return appState.getMCPManager().saveUpload(name, content)
+    }
+  )
+
+  // Search clinical protocols for relevant snippets
+  ipcMain.handle("mcp-search-docs", async (_e, query: string) => {
+    return appState.getMCPManager().search(query)
   })
 }

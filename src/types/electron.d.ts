@@ -27,6 +27,22 @@ export interface ElectronAPI {
   analyzeAudioFile: (path: string) => Promise<{ text: string; timestamp: number }>
   quitApp: () => Promise<void>
   invoke: (channel: string, ...args: any[]) => Promise<any>
+
+  /* ---------- MCP (clinical protocols) ---------- */
+  mcpChooseRoot: () => Promise<string | null>
+  mcpSetConfig: (cfg: { enabled: boolean; root: string }) => Promise<{ success: true }>
+  mcpSaveUpload: (name: string, content: string) => Promise<{ success: boolean; path?: string; error?: string }>
+  mcpSearchDocs: (
+    query: string
+  ) => Promise<
+    Array<{
+      file: string
+      snippet: string
+      startLine?: number
+      endLine?: number
+      score: number
+    }>
+  >
 }
 
 declare global {

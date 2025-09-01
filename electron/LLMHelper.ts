@@ -94,7 +94,7 @@ Tone must be natural, human, and conversational
    * document up-front, yet still surfaces context that can help the LLM ground
    * its answer.
    *
-   * @param query         The user’s natural-language question.
+   * @param query         The user's natural-language question.
    * @param documentsJson JSON-encoded array of uploaded documents
    *                      [{ id,name,content,date,type }, …].
    * @returns             A formatted string containing the most relevant
@@ -573,18 +573,21 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
 
   /**
    * Main chat entry-point used by the renderer.  Optionally augments the user
-   * query with relevant snippets from uploaded documents.
+   * query with relevant snippets from uploaded documents and clinical protocols.
    *
-   * @param message        User’s question or prompt.
-   * @param documentsJson  Optional JSON string with uploaded documents for
-   *                       context enrichment.
-   * @param chatDirections Optional system-prompt override provided by the
-   *                       renderer’s Chat Settings panel.
+   * @param message             User's question or prompt.
+   * @param documentsJson       Optional JSON string with uploaded documents for
+   *                            context enrichment.
+   * @param chatDirections      Optional system-prompt override provided by the
+   *                            renderer's Chat Settings panel.
+   * @param protocolSnippetsJson Optional JSON string with protocol snippets
+   *                            from MCP search for clinical guidance.
    */
   public async chatWithAI(
     message: string,
     documentsJson?: string,
-    chatDirections?: string
+    chatDirections?: string,
+    protocolSnippetsJson?: string
   ): Promise<string> {
     try {
       let docContext = ""
@@ -595,25 +598,74 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
         )
       }
 
-      const userMsg = docContext
-        ? `I need information about: ${this.normalizeUserMessage(
-            message
-          )}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
-        : this.normalizeUserMessage(message)
+      let userMsg = ""
+      let systemMsg = chatDirections?.trim() || this.chatSystemPrompt
 
-      /* ---------- build messages ---------- */
-      const messages: Array<{ role: "system" | "user"; content: string }> = []
+      // Process protocol snippets if provided
+      if (protocolSnippetsJson) {
+        try {
+          const snippets: Array<{ 
+            file: string; 
+            snippet: string; 
+            startLine?: number; 
+            endLine?: number; 
+            score: number 
+          }> = JSON.parse(protocolSnippetsJson)
+          
+          if (Array.isArray(snippets) && snippets.length > 0) {
+            // Build protocol context section
+            let protocolContext = "Protocol snippets:\n\n"
+            
+            snippets.forEach(s => {
+              const lineInfo = s.startLine && s.endLine ? `${s.startLine}–${s.endLine}` : "~"
+              protocolContext += `[${s.file}: ${lineInfo}]\n${s.snippet.trim()}\n\n`
+            })
+            
+            // Add instructions for handling protocol information
+            systemMsg = `${chatDirections?.trim() || this.chatSystemPrompt}
 
-      if (chatDirections && chatDirections.trim().length) {
-        messages.push({ role: "system", content: chatDirections.trim() })
+When protocol snippets are provided, structure your response as follows:
+1. First, summarize protocol-specific guidance under the heading "According to your clinical protocols" with bullet points and citations [filename:~lines].
+2. Then, add a section "Based on general medical knowledge" with concise bullet points.
+Keep your total response around 500 tokens.`
+
+            // Build the user message with both document context and protocol snippets
+            userMsg = `I need information about: ${this.normalizeUserMessage(message)}\n\n`
+            
+            if (docContext) {
+              userMsg += `${docContext}\n\n`
+            }
+            
+            userMsg += `${protocolContext}\n\nPlease answer based on the protocol snippets when relevant, citing the source files. Otherwise, use your own knowledge.`
+          } else {
+            // No protocol snippets or empty array, use standard format
+            userMsg = docContext
+              ? `I need information about: ${this.normalizeUserMessage(message)}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
+              : this.normalizeUserMessage(message)
+          }
+        } catch (error) {
+          console.error("[LLMHelper] Error parsing protocol snippets:", error)
+          // Fall back to standard format if protocol parsing fails
+          userMsg = docContext
+            ? `I need information about: ${this.normalizeUserMessage(message)}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
+            : this.normalizeUserMessage(message)
+        }
+      } else {
+        // No protocol snippets provided, use standard format
+        userMsg = docContext
+          ? `I need information about: ${this.normalizeUserMessage(message)}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
+          : this.normalizeUserMessage(message)
       }
 
-      messages.push({ role: "user", content: userMsg })
+      /* ---------- build messages ---------- */
+      const messages: Array<{ role: "system" | "user"; content: string }> = [
+        { role: "system", content: systemMsg },
+        { role: "user", content: userMsg }
+      ]
 
       const result = await this.client.chat.completions.create({
         model: "gpt-4o-mini",
         messages,
-        /* allow very long answers if needed */
         max_tokens: 500
       })
       
@@ -647,7 +699,7 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
    *
    * @param prompt – A single prompt that already contains directions,
    *                template, patient context, and raw transcript.
-   * @returns The model’s formatted transcript text.
+   * @returns The model's formatted transcript text.
    */
   public async postProcessTranscript(prompt: string): Promise<string> {
     try {

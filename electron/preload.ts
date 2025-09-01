@@ -37,6 +37,25 @@ interface ElectronAPI {
   invoke: (channel: string, ...args: any[]) => Promise<any>
   // New: shrink overlay to its minimum height (40 px)
   minimizeOverlay: () => Promise<void>
+
+  /* ---------------- MCP (clinical protocols) ---------------- */
+  mcpChooseRoot: () => Promise<string | null>
+  mcpSetConfig: (cfg: { enabled: boolean; root: string }) => Promise<{ success: true }>
+  mcpSaveUpload: (
+    name: string,
+    content: string
+  ) => Promise<{ success: boolean; path?: string; error?: string }>
+  mcpSearchDocs: (
+    query: string
+  ) => Promise<
+    Array<{
+      file: string
+      snippet: string
+      startLine?: number
+      endLine?: number
+      score: number
+    }>
+  >
 }
 
 export const PROCESSING_EVENTS = {
@@ -174,6 +193,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
   analyzeImageFile: (path: string) => ipcRenderer.invoke("analyze-image-file", path),
   quitApp: () => ipcRenderer.invoke("quit-app"),
   minimizeOverlay: () => ipcRenderer.invoke("minimize-overlay"),
+  /* ---------- MCP (clinical protocols) ---------- */
+  mcpChooseRoot: () => ipcRenderer.invoke("mcp-choose-root"),
+  mcpSetConfig: (cfg: { enabled: boolean; root: string }) =>
+    ipcRenderer.invoke("mcp-set-config", cfg),
+  mcpSaveUpload: (name: string, content: string) =>
+    ipcRenderer.invoke("mcp-save-upload", name, content),
+  mcpSearchDocs: (query: string) => ipcRenderer.invoke("mcp-search-docs", query),
+
+  /* Low-level invoke passthrough (keep last) */
   invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args)
 } as ElectronAPI)
 // Expose overlay API for click–through functionality
