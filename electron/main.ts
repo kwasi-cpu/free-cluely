@@ -5,6 +5,7 @@ dotenv.config({ path: path.resolve(__dirname, "..", ".env") })
 dotenv.config() // fallback lookup in current working directory
 
 import { app, BrowserWindow, Tray, Menu, nativeImage } from "electron"
+import fs from "fs"
 import { initializeIpcHandlers } from "./ipcHandlers"
 import { WindowHelper } from "./WindowHelper"
 import { ScreenshotHelper } from "./ScreenshotHelper"
@@ -302,6 +303,27 @@ async function initializeApp() {
     console.log("App is ready")
     appState.createWindow()
     appState.createTray()
+
+    /* ------------------------------------------------------------------
+     * Auto-configure a default Clinical Protocols folder so users do not
+     * have to re-select it every launch.  We create (if missing) a
+     * “clinical-protocols” folder next to the app’s entry point and
+     * start MCP against it.  If the renderer later calls mcpSetConfig
+     * with a different folder, that will override this default.
+     * ------------------------------------------------------------------ */
+    try {
+      const defaultRoot = path.join(app.getAppPath(), "clinical-protocols")
+      fs.mkdirSync(defaultRoot, { recursive: true })
+      appState
+        .getMCPManager()
+        .configure({ enabled: true, root: defaultRoot })
+        .catch((err) =>
+          console.error("[main] Failed to auto-start MCP:", err)
+        )
+    } catch (err) {
+      console.error("[main] Error ensuring default MCP folder:", err)
+    }
+
     // Register global shortcuts using ShortcutsHelper
     appState.shortcutsHelper.registerGlobalShortcuts()
   })

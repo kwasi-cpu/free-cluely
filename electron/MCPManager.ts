@@ -27,11 +27,15 @@ export class MCPManager {
         // Create the directory if it doesn't exist
         await fs.mkdir(root, { recursive: true });
         
-        // Start the MCP server
-        this.mcpProcess = spawn('npx', ['@modelcontextprotocol/server-filesystem', '--root', root], {
+        // Start the MCP server (pass root path directly – no flag)
+        this.mcpProcess = spawn(
+          'npx',
+          ['@modelcontextprotocol/server-filesystem', root],
+          {
           stdio: 'pipe',
           shell: true
-        });
+          }
+        );
 
         this.mcpProcess.on('error', (err) => {
           console.error('Failed to start MCP server:', err);
@@ -122,6 +126,36 @@ export class MCPManager {
         success: false, 
         error: error instanceof Error ? error.message : 'Unknown error saving file' 
       };
+    }
+  }
+
+  /**
+   * Save an uploaded **binary** document (passed as base-64) to the MCP root.
+   * Useful for PDF, DOCX, images, etc.  Unlike `saveUpload`, no encoding flag
+   * is provided – we write the raw buffer.
+   */
+  public async saveUploadBinary(
+    name: string,
+    base64: string
+  ): Promise<{ success: boolean; path?: string; error?: string }> {
+    if (!this.enabled || !this.root) {
+      return { success: false, error: "MCP not enabled or root not set" }
+    }
+
+    try {
+      const sanitizedName = name.replace(/[^\w\s.-]/g, "_")
+      const filePath = path.join(this.root, sanitizedName)
+
+      const buffer = Buffer.from(base64, "base64")
+      await fs.writeFile(filePath, buffer) // binary write
+
+      return { success: true, path: filePath }
+    } catch (error) {
+      console.error("Error saving binary upload:", error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error saving binary file"
+      }
     }
   }
 
