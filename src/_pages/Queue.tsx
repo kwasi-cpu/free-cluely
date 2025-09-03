@@ -18,7 +18,7 @@ function softFormat(text: string) {
   // 2) normalize markdown bullets (-, *) at line start to •
   t = t.replace(/^\s*[-*]\s+/gm, '• ')
 
-  // 3) if a bullet appears inline (e.g. “… text • item”), split to new line
+  // 3) if a bullet appears inline (e.g. "… text • item"), split to new line
   t = t.replace(/([^\n])\s*•\s+/g, '$1\n• ')
 
   // 4) ensure each bullet line ends with a *blank* line (double newline)
@@ -56,6 +56,8 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
   /* Rolling summary (hybrid memory) */
   const [rollingSummary, setRollingSummary] = useState("")
   const chatInputRef = useRef<HTMLInputElement>(null)
+  /* ---------- chat scroll container ref ---------- */
+  const chatScrollRef = useRef<HTMLDivElement | null>(null)
 
   /* --------------------------------------------------------------
    * Debounced window-resize helpers (mitigate macOS size HUD)
@@ -75,7 +77,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
         lastAppliedHeightRef.current = d.height
       }
       resizeTimerRef.current = null
-    }, 180) // debounce delay (ms)
+    }, 500) // debounce delay (ms) – raise to cut HUD frequency
   }
 
   // MCP state
@@ -233,6 +235,13 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     return { messages, chatDirections }
   }
 
+  /* --------------------------------------------------------------
+   * Helper: detect if streaming APIs are available in this build
+   * -------------------------------------------------------------- */
+  const supportsStreaming = () =>
+    typeof (window as any)?.electronAPI?.onChatStreamChunk === "function" &&
+    typeof (window as any)?.electronAPI?.chatStreamStart === "function"
+
   const handleDeleteScreenshot = async (index: number) => {
     const screenshotToDelete = screenshots[index]
 
@@ -260,6 +269,48 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     setChatInput("")
     setChatLoading(true)
     setActiveOverlay("chat")
+
+    /* --------------------------------------------------------------
+     * Fallback path – use non-streaming `gemini-chat` IPC if the
+     * streaming helpers aren't exposed (older preload/main build).
+     * -------------------------------------------------------------- */
+    if (!supportsStreaming()) {
+      try {
+        const chatDirections =
+          localStorage.getItem("chat:directions") || undefined
+
+        // Optional protocol snippets
+        let protocolSnippetsJson: string | undefined
+        if (mcpEnabled) {
+          try {
+            const prot = await window.electronAPI.mcpSearchDocs(userText)
+            if (prot && prot.length) {
+              protocolSnippetsJson = JSON.stringify(prot)
+            }
+          } catch {/* ignore */}
+        }
+
+        const documentsJson =
+          useDocumentContext
+            ? localStorage.getItem("uploadedDocuments:list") || undefined
+            : undefined
+
+        const text: string = await window.electronAPI.invoke(
+          "gemini-chat",
+          userText,
+          { documentsJson, chatDirections, protocolSnippetsJson }
+        )
+        setChatMessages((msgs) => [...msgs, { role: "gemini", text }])
+      } catch (err) {
+        setChatMessages((msgs) => [
+          ...msgs,
+          { role: "gemini", text: `Error: ${String(err)}` },
+        ])
+      } finally {
+        setChatLoading(false)
+      }
+      return
+    }
 
     /* --------------------------------------------------------------
      * ---- Optional RAG grounding (MCP + uploaded docs) ----
@@ -422,6 +473,41 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     const lastGemini = [...chatMessages].reverse().find(m => m.role === 'gemini')
     if (!lastGemini) return
 
+    /* --------------------------------------------------------------
+     * Non-streaming fallback (same logic as handleChatSend)
+     * -------------------------------------------------------------- */
+    if (!supportsStreaming()) {
+      setChatLoading(true)
+      try {
+        const chatDirections =
+          localStorage.getItem("chat:directions") || undefined
+        const documentsJson =
+          useDocumentContext
+            ? localStorage.getItem("uploadedDocuments:list") || undefined
+            : undefined
+
+        const message =
+          "Continue and deepen this answer without repeating sentences. " +
+          "Add helpful details, examples, and next steps.\n\nPrevious answer:\n" +
+          lastGemini.text
+
+        const text: string = await window.electronAPI.invoke(
+          "gemini-chat",
+          message,
+          { documentsJson, chatDirections }
+        )
+        setChatMessages((msgs) => [...msgs, { role: "gemini", text }])
+      } catch (err) {
+        setChatMessages((msgs) => [
+          ...msgs,
+          { role: "gemini", text: `Error: ${String(err)}` },
+        ])
+      } finally {
+        setChatLoading(false)
+      }
+      return
+    }
+
     setActiveOverlay('chat')
     setChatLoading(true)
 
@@ -539,7 +625,8 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
       const target = { width: 333, height: Math.ceil(contentHeight) }
       if (lastAppliedHeightRef.current !== null) {
         const delta = Math.abs(target.height - lastAppliedHeightRef.current)
-        if (delta < 2) return
+        // Ignore tiny jitters (<8 px) so we don't spam window resizes
+        if (delta < 8) return
       }
       scheduleWindowResize(target)
     }
@@ -666,6 +753,21 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     setSettingsVisible(visible)
     setTooltipHeight(height)
   }
+
+  /* ------------------------------------------------------------------
+   * Auto-scroll chat history to bottom whenever:
+   *   • Chat overlay opens
+   *   • A new message arrives
+   * ------------------------------------------------------------------ */
+  useEffect(() => {
+    if (activeOverlay !== "chat") return
+    const el = chatScrollRef.current
+    if (!el) return
+    // wait a frame so the scrollHeight is accurate
+    requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight
+    })
+  }, [activeOverlay, chatMessages.length])
 
   return (
     <div
@@ -832,6 +934,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
             </button>
             <div
               className="flex-1 overflow-y-auto mb-3 p-3 rounded-lg bg-white/10 backdrop-blur-md max-h-64 min-h-[120px] glass-content border border-white/20 shadow-lg"
+              ref={chatScrollRef}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             >
               {chatMessages.map((msg, idx) => (
