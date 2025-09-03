@@ -416,6 +416,20 @@ this._ignoringMouse = true;
     this.windowSize = { width: newBounds.width, height: 40 }
   }
 
+  /**
+   * Standard OS minimise – sends the window to the Dock / task-bar
+   * so the user can restore it like a normal application window.
+   */
+  public minimizeToDock(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+
+    /* 1️⃣ – Make sure the window shows up in the Dock / task-bar */
+    this.mainWindow.setSkipTaskbar(false)
+
+    /* 2️⃣ – Ask Electron to perform a normal minimise */
+    this.mainWindow.minimize()
+  }
+
   // Click-through functionality methods
   public enableClickThrough(): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return

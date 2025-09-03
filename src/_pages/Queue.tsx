@@ -12,13 +12,25 @@ import QueueCommands from "../components/Queue/QueueCommands"
 
 // Helper function to soft-format assistant output
 function softFormat(text: string) {
-  // strip bold markers
-  let t = text.replace(/\*\*([^*]+)\*\*/g, '$1');
-  // replace markdown bullets at line starts with •
-  t = t.replace(/^\s*[-•]\s+/gm, '• ');
-  // collapse triple newlines to double
-  t = t.replace(/\n{3,}/g, '\n\n');
-  return t;
+  // 1) strip bold markers
+  let t = text.replace(/\*\*([^*]+)\*\*/g, '$1')
+
+  // 2) normalize markdown bullets (-, *) at line start to •
+  t = t.replace(/^\s*[-*]\s+/gm, '• ')
+
+  // 3) if a bullet appears inline (e.g. “… text • item”), split to new line
+  t = t.replace(/([^\n])\s*•\s+/g, '$1\n• ')
+
+  // 4) ensure each bullet line ends with a *blank* line (double newline)
+  t = t.replace(/^(• .+)(?:\n)?$/gm, '$1\n\n')
+
+  // 5) remove any orphan lines that contain just a closing bracket
+  t = t.replace(/^\s*\]\s*$/gm, '')
+
+  // 6) collapse 3+ consecutive newlines down to exactly 2
+  t = t.replace(/\n{3,}/g, '\n\n')
+
+  return t.trim()
 }
 
 interface QueueProps {
@@ -81,14 +93,51 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
   // Load MCP settings on component mount
   useEffect(() => {
-    try {
-      const enabled = localStorage.getItem("mcp:enabled") === "true"
-      const root = localStorage.getItem("mcp:root") || ""
-      setMcpEnabled(enabled)
-      setMcpRoot(root)
-    } catch (error) {
-      console.error("Error loading MCP settings:", error)
-    }
+    (async () => {
+      try {
+        /* ----------------------------------------------------------
+         * 1. Ask the main-process for its current MCP configuration
+         * ---------------------------------------------------------- */
+        let cfg: { enabled: boolean; root: string | null } | null = null
+        try {
+          if (typeof window.electronAPI?.mcpGetConfig === "function") {
+            cfg = await window.electronAPI.mcpGetConfig()
+          }
+        } catch (err) {
+          // IPC call failed – will fall back to localStorage
+          console.warn("[Queue] mcpGetConfig IPC failed:", err)
+        }
+
+        if (cfg && typeof cfg.enabled === "boolean") {
+          // Use values from main process
+          setMcpEnabled(cfg.enabled)
+          setMcpRoot(cfg.root || "")
+
+          // Persist for future renderer reloads
+          localStorage.setItem("mcp:enabled", cfg.enabled.toString())
+          if (cfg.root) localStorage.setItem("mcp:root", cfg.root)
+          return
+        }
+
+        /* ----------------------------------------------------------
+         * 2. Fallback to renderer-side persistence
+         * ---------------------------------------------------------- */
+        const lsEnabledRaw = localStorage.getItem("mcp:enabled")
+        const enabled =
+          lsEnabledRaw === null ? true /* default if missing */ : lsEnabledRaw === "true"
+        const root = localStorage.getItem("mcp:root") || ""
+
+        setMcpEnabled(enabled)
+        setMcpRoot(root)
+
+        // Ensure default flag persists
+        if (lsEnabledRaw === null) {
+          localStorage.setItem("mcp:enabled", "true")
+        }
+      } catch (error) {
+        console.error("Error loading MCP settings:", error)
+      }
+    })()
   }, [])
 
   const showToast = (
@@ -142,7 +191,17 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
       // Check if we should use MCP search or regular document context
       if (useDocumentContext) {
-        if (mcpEnabled && mcpRoot) {
+        /* ----------------------------------------------------------
+         * Clinical-protocols (MCP) search
+         * ----------------------------------------------------------
+         * The main process now auto-creates & configures a default
+         * `clinical-protocols` folder on startup.  That means we
+         * might have a working MCP search even when the renderer’s
+         * localStorage hasn’t stored a `mcp:root` yet.  Therefore we
+         * only need to check that MCP is enabled – the root path
+         * lives in the main process.
+         * ---------------------------------------------------------- */
+        if (mcpEnabled) {
           // Use MCP search for clinical protocols
           try {
             const results = await window.electronAPI.mcpSearchDocs(chatInput)
@@ -249,7 +308,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
       if (glassEls.length === 0) {
         // Fallback – just size to the command bar
-        window.electronAPI.updateContentDimensions({ width: 350, height: 40 })
+        window.electronAPI.updateContentDimensions({ width: 333, height: 40 })
         return
       }
 
@@ -280,7 +339,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
       }
 
       window.electronAPI.updateContentDimensions({
-        width: 350,
+        width: 333,
         height: Math.ceil(contentHeight)
       })
     }
@@ -441,7 +500,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                 className="mt-4 w-full mx-auto liquid-glass chat-container p-4 flex flex-col relative"
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
               >
-                {/* in-content minimize (✕) */}
+                style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
                 <button
                   onClick={() => setActiveOverlay('none')}
                   title="Close"
@@ -507,7 +566,10 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                 </form>
 
                 {/* Form footer with document context checkbox */}
-                <div className="flex items-center justify-between mt-1 text-[10px] text-white/60">
+                <div
+                  className="flex items-center justify-between mt-1 text-[10px] text-white/60"
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                >
                   <label className="flex items-center gap-1 cursor-pointer hover:text-white/80 transition-colors">
                     <input
                       type="checkbox"
@@ -530,7 +592,10 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
               </div>
             ) : (
               /* ------------- FULL CHAT (history + input) ------------- */
-              <div className="mt-4 w-full mx-auto liquid-glass chat-container p-4 flex flex-col relative" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+              <div
+                className="mt-4 w-full mx-auto liquid-glass chat-container p-4 flex flex-col relative"
+                style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+              >
             {/* in-content minimize (✕) */}
             <button
               onClick={() => setActiveOverlay('none')}
@@ -556,7 +621,10 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
             >
               ✕
             </button>
-            <div className="flex-1 overflow-y-auto mb-3 p-3 rounded-lg bg-white/10 backdrop-blur-md max-h-64 min-h-[120px] glass-content border border-white/20 shadow-lg">
+            <div
+              className="flex-1 overflow-y-auto mb-3 p-3 rounded-lg bg-white/10 backdrop-blur-md max-h-64 min-h-[120px] glass-content border border-white/20 shadow-lg"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
               {chatMessages.map((msg, idx) => (
                 <div
                   key={idx}
@@ -636,7 +704,10 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
             </form>
 
             {/* Form footer with document context checkbox */}
-            <div className="flex items-center justify-between mt-1 text-[10px] text-white/60">
+            <div
+              className="flex items-center justify-between mt-1 text-[10px] text-white/60"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
               <label className="flex items-center gap-1 cursor-pointer hover:text-white/80 transition-colors">
                 <input
                   type="checkbox"

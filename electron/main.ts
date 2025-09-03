@@ -204,7 +204,14 @@ export class AppState {
    * keeping its current x / y / width.  Delegates to WindowHelper.
    */
   public minimizeOverlay(): void {
-    this.windowHelper.minimizeToMinHeight()
+    // Ensure the app’s Dock icon is visible so the user can restore it
+    if (process.platform === "darwin") {
+      // Show the dock icon if it was previously hidden
+      app.dock?.show()
+    }
+
+    // Perform a normal OS-level minimise so the window goes to the Dock/task-bar
+    this.windowHelper.minimizeToDock()
   }
 
   public createTray(): void {

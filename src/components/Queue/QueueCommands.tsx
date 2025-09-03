@@ -3,13 +3,19 @@ import { IoLogOutOutline } from "react-icons/io5"
 
 // Helper to make assistant-like, soft-formatted text (same rules as Ask-a-question)
 function softFormat(text: string) {
-  // strip **bold**
-  let t = text.replace(/\*\*([^*]+)\*\*/g, "$1")
-  // turn markdown bullets into real bullets
-  t = t.replace(/^\s*[-•]\s+/gm, "• ")
-  // collapse triple newlines
-  t = t.replace(/\n{3,}/g, "\n\n")
-  return t
+  // 1) strip **bold**
+  let t = text.replace(/\*\*([^*]+)\*\*/g, '$1')
+  // 2) normalize markdown bullets (-, *) at line start to •
+  t = t.replace(/^\s*[-*]\s+/gm, '• ')
+  // 3) if a bullet appears inline, split to new line
+  t = t.replace(/([^\n])\s*•\s+/g, '$1\n• ')
+  // 4) ensure each bullet line ends with a *blank* line (double newline)
+  t = t.replace(/^(• .+)(?:\n)?$/gm, '$1\n\n')
+  // 5) remove any orphan lines that contain just a closing bracket
+  t = t.replace(/^\s*\]\s*$/gm, '')
+  // 6) collapse 3+ newlines to exactly 2
+  t = t.replace(/\n{3,}/g, '\n\n')
+  return t.trim()
 }
 
 // Note interface for previous notes
@@ -46,6 +52,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const [isRecording, setIsRecording] = useState(false)
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null)
   const [audioResult, setAudioResult] = useState<string | null>(null)
+  const [audioHandled, setAudioHandled] = useState(false)
   const chunks = useRef<Blob[]>([])
   const [isPaused, setIsPaused] = useState(false)
   const [copiedTranscript, setCopiedTranscript] = useState(false)
@@ -56,7 +63,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null)
   /* ---------- settings → template editor state ---------- */
   const [rightPanelMode, setRightPanelMode] = useState<
-    null | "intake" | "followup" | "previousNotes" | "keyboardShortcuts" | "uploadDocuments" | "chatSettings" | "mcpSettings"
+    null | "intake" | "followup" | "previousNotes" | "noteDetail" | "keyboardShortcuts" | "uploadDocuments" | "chatSettings" | "mcpSettings"
   >(null)
   const [instructionsText, setInstructionsText] = useState("")
   const [templateText, setTemplateText] = useState("")
@@ -83,6 +90,12 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   /* ---------- MCP state ---------- */
   const [mcpEnabled, setMcpEnabled] = useState(false)
   const [mcpRoot, setMcpRoot] = useState("")
+  /* ---------- saved flags state ---------- */
+  const [templateSavedFlag, setTemplateSavedFlag] = useState(false)
+  const [chatSavedFlag, setChatSavedFlag] = useState(false)
+  const [mcpSavedFlag, setMcpSavedFlag] = useState(false)
+  /* ---------- copy-note state ---------- */
+  const [noteCopied, setNoteCopied] = useState(false)
 
   /* --------------------------------------------------------------
    * Feature-flag: scrollable transcript panel test mode
@@ -131,6 +144,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     try {
       localStorage.setItem(k.instructions, instructionsText)
       localStorage.setItem(k.template, templateText)
+      setTemplateSavedFlag(true)
+      setTimeout(() => setTemplateSavedFlag(false), 1500)
     } catch {
       /* ignore quota / private-mode errors */
     }
@@ -152,6 +167,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   const handleSaveChatDirections = () => {
     try {
       localStorage.setItem(STORAGE_KEYS.chat.directions, chatDirections)
+      setChatSavedFlag(true)
+      setTimeout(() => setChatSavedFlag(false), 1500)
     } catch {
       /* ignore quota / private-mode errors */
     }
@@ -166,15 +183,54 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
   }
 
   /* ---------- MCP settings persistence helpers ---------- */
+  /**
+   * Load MCP settings with the following priority:
+   *   1. Ask the main-process for its current config via mcpGetConfig().
+   *   2. Fall back to values stored in localStorage.
+   *   3. If the enabled flag is *missing* in localStorage, default to true
+   *      so clinical protocols are on by default for first-time users.
+   */
   const handleLoadMcpSettings = () => {
-    try {
-      const enabled = localStorage.getItem(STORAGE_KEYS.mcp.enabled) === "true"
-      const root = localStorage.getItem(STORAGE_KEYS.mcp.root) || ""
-      setMcpEnabled(enabled)
-      setMcpRoot(root)
-    } catch {
-      /* ignore errors */
-    }
+    (async () => {
+      try {
+        /* -------- 1) Query main-process for live config -------- */
+        let cfg: { enabled: boolean; root: string | null } | null = null
+        try {
+          if (typeof window.electronAPI?.mcpGetConfig === "function") {
+            cfg = await window.electronAPI.mcpGetConfig()
+          }
+        } catch (err) {
+          console.warn("[QueueCommands] mcpGetConfig IPC failed:", err)
+        }
+
+        if (cfg && typeof cfg.enabled === "boolean") {
+          // Sync renderer state + localStorage with main-process settings
+          setMcpEnabled(cfg.enabled)
+          setMcpRoot(cfg.root || "")
+          localStorage.setItem(STORAGE_KEYS.mcp.enabled, cfg.enabled.toString())
+          if (cfg.root) localStorage.setItem(STORAGE_KEYS.mcp.root, cfg.root)
+          return
+        }
+
+        /* -------- 2) Fall back to localStorage -------- */
+        const lsEnabledRaw = localStorage.getItem(STORAGE_KEYS.mcp.enabled)
+        const enabled =
+          lsEnabledRaw === null
+            ? true /* 3) default if missing */ 
+            : lsEnabledRaw === "true"
+        const root = localStorage.getItem(STORAGE_KEYS.mcp.root) || ""
+
+        // Persist default flag if we just assumed it
+        if (lsEnabledRaw === null) {
+          localStorage.setItem(STORAGE_KEYS.mcp.enabled, "true")
+        }
+
+        setMcpEnabled(enabled)
+        setMcpRoot(root)
+      } catch (err) {
+        console.error("Error loading MCP settings:", err)
+      }
+    })()
   }
 
   const handleSaveMcpSettings = () => {
@@ -186,6 +242,9 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       window.electronAPI.mcpSetConfig({
         enabled: mcpEnabled,
         root: mcpRoot
+      }).then(() => {
+        setMcpSavedFlag(true)
+        setTimeout(() => setMcpSavedFlag(false), 1500)
       }).catch(err => console.error("Error configuring MCP:", err))
     } catch {
       /* ignore quota / private-mode errors */
@@ -313,6 +372,9 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       // Show temporary success state
       setNoteSaved(true)
       setTimeout(() => setNoteSaved(false), 2000)
+      
+      // Mark audio as handled
+      setAudioHandled(true)
     } catch (error) {
       console.error("Error saving note:", error)
     }
@@ -384,64 +446,65 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
 
   // Function to handle document upload
   const handleDocumentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    console.log("File input change detected", e.target.files);
-    if (!e.target.files || e.target.files.length === 0) {
-      console.log("No files selected");
-      return;
-    }
-    
-    const file = e.target.files[0];
-    console.log("Processing file:", file.name, file.type, file.size);
-    const reader = new FileReader();
-    
-    reader.onload = async (event) => {
+    if (!e.target.files?.length) return
+
+    const file = e.target.files[0]
+    const ext = file.name.toLowerCase().split(".").pop() || ""
+
+    const reader = new FileReader()
+
+    reader.onerror = (err) => console.error("FileReader error:", err)
+
+    reader.onload = async (evt) => {
       try {
-        console.log("File read successful");
-        const content = event.target?.result as string;
-        console.log("Content length:", content.length);
-        
-        // Check if MCP is enabled and has a root path
+        /* ---------------- Save to MCP (if enabled) ---------------- */
         if (mcpEnabled && mcpRoot) {
-          // Save to MCP root directly
-          const result = await window.electronAPI.mcpSaveUpload(file.name, content);
-          if (result.success) {
-            console.log("Document saved to MCP root:", result.path);
+          if (["pdf", "docx"].includes(ext)) {
+            // evt.target?.result is a `data:...;base64,XXXX` string
+            const dataUrl = evt.target?.result as string
+            const base64 = dataUrl.split(",")[1] || ""
+            await window.electronAPI.mcpSaveUploadBinary(file.name, base64)
           } else {
-            console.error("Failed to save document to MCP:", result.error);
+            const text = evt.target?.result as string
+            await window.electronAPI.mcpSaveUpload(file.name, text)
           }
         }
-        
-        // Always save metadata to localStorage for the UI
-        const newDocument = {
+
+        /* ---------------- Persist UI metadata ---------------- */
+        const newDocument: Document = {
           id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
           name: file.name,
-          content: content,
+          content: ["pdf", "docx"].includes(ext)
+            ? "" // don't try to store large binary in localStorage
+            : (evt.target?.result as string),
           date: new Date().toLocaleString(),
-          type: file.type
-        };
-        
-        const updatedDocuments = [...documents, newDocument];
-        setDocuments(updatedDocuments);
-        setSelectedDocumentId(newDocument.id);
-        
-        // Save to localStorage
-        localStorage.setItem(STORAGE_KEYS.documents, JSON.stringify(updatedDocuments));
-        console.log("Document metadata saved to localStorage");
-        
-        // Reset file input
-        if (fileInputRef.current) {
-          fileInputRef.current.value = '';
+          type:
+            ext === "pdf"
+              ? "application/pdf"
+              : ext === "docx"
+              ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              : file.type || "text/plain"
         }
-      } catch (error) {
-        console.error("Error processing document:", error);
+
+        const updated = [...documents, newDocument]
+        setDocuments(updated)
+        setSelectedDocumentId(newDocument.id)
+        localStorage.setItem(STORAGE_KEYS.documents, JSON.stringify(updated))
+      } catch (err) {
+        console.error("Error processing document:", err)
+      } finally {
+        // reset input
+        if (fileInputRef.current) fileInputRef.current.value = ""
       }
-    };
-    
-    reader.onerror = (error) => {
-      console.error("FileReader error:", error);
-    };
-    
-    reader.readAsText(file);
+    }
+
+    // Choose an appropriate read method based on file type
+    if (["pdf", "docx"].includes(ext)) {
+      // Produces smaller memory footprint & safe base-64 extraction
+      reader.readAsDataURL(file)
+    } else {
+      reader.readAsText(file)
+    }
   }
 
   /* auto-load previous notes when that panel becomes active */
@@ -512,6 +575,18 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     }
   }, [audioResult])
 
+  /* Reset audio result when entering new session panel after Save/Copy */
+  useEffect(() => {
+    if (activeOverlay === 'newSession' && audioHandled) {
+      setAudioResult(null)
+    }
+  }, [activeOverlay, audioHandled])
+
+  /* Always reset any nested Settings panel whenever the top-level overlay changes */
+  useEffect(() => {
+    setRightPanelMode(null)
+  }, [activeOverlay])
+
   const handleRecordClick = async () => {
     if (!isRecording) {
       // Start recording
@@ -562,6 +637,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               setIsProcessingTranscript(false)
 
               setAudioResult(finalText)
+              setAudioHandled(false) // Mark new transcript as not handled
             } catch (err) {
               const patient = sessionPatientRef.current?.trim() || ""
               sessionPatientRef.current = null
@@ -570,6 +646,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
               setIsProcessingTranscript(false)
               const fallback = patient ? `Patient: ${patient}\n\nAudio analysis failed.` : 'Audio analysis failed.'
               setAudioResult(fallback)
+              setAudioHandled(false) // Mark new transcript as not handled
             }
           }
           reader.readAsDataURL(blob)
@@ -581,6 +658,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         setIsProcessingTranscript(false)
       } catch (err) {
         setAudioResult('Could not start recording.')
+        setAudioHandled(false) // Mark new transcript as not handled
       }
     } else {
       // Stop recording
@@ -612,8 +690,22 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       await navigator.clipboard.writeText(softFormat(audioResult))
       setCopiedTranscript(true)
       setTimeout(() => setCopiedTranscript(false), 1200)
+      setAudioHandled(true) // Mark audio as handled after copying
     } catch (_) {
       /* ignore clipboard errors silently */
+    }
+  }
+
+  /* ---------- copy selected note ---------- */
+  const handleCopyNote = async () => {
+    const note = getSelectedNote()
+    if (!note) return
+    try {
+      await navigator.clipboard.writeText(note.content)
+      setNoteCopied(true)
+      setTimeout(() => setNoteCopied(false), 1200)
+    } catch {
+      /* ignore */
     }
   }
 
@@ -684,8 +776,13 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                 // stop current recording
                 handleRecordClick()
               } else {
-                // open new-session panel
-                setActiveOverlay('newSession')
+                // Check if there's unsaved audio result
+                if (audioResult && !audioHandled) {
+                  setActiveOverlay('audioResult')
+                } else {
+                  // open new-session panel
+                  setActiveOverlay('newSession')
+                }
               }
             }}
             type="button"
@@ -930,21 +1027,6 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                 </div>
               </div>
               
-              {/* Upload Documents section */}
-              <div className="space-y-2">
-                <h3 className="font-medium">Upload Documents</h3>
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRightPanelMode("uploadDocuments")}
-                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors text-left"
-                    style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                  >
-                    Upload & View Documents
-                  </button>
-                </div>
-              </div>
-              
               {/* Clinical Protocols (MCP) section */}
               <div className="space-y-2">
                 <h3 className="font-medium">Clinical Protocols (MCP)</h3>
@@ -1029,13 +1111,15 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   ? "Chat Settings"
                   : rightPanelMode === "mcpSettings"
                   ? "Clinical Protocols (MCP)"
+                  : rightPanelMode === "noteDetail"
+                  ? "Note"
                   : "Previous Notes"}
               </div>
               {/* Save / Load actions with Back button */}
               <div className="mb-2 flex gap-2 justify-between">
                 <button
                   type="button"
-                  onClick={() => setRightPanelMode(null)}
+                  onClick={() => setRightPanelMode(rightPanelMode === "noteDetail" ? "previousNotes" : null)}
                   className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
                   style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
                 >
@@ -1045,7 +1129,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   {rightPanelMode !== "previousNotes" && 
                    rightPanelMode !== "keyboardShortcuts" && 
                    rightPanelMode !== "uploadDocuments" &&
-                   rightPanelMode !== "mcpSettings" ? (
+                   rightPanelMode !== "mcpSettings" &&
+                   rightPanelMode !== "noteDetail" ? (
                     <>
                       {rightPanelMode === "chatSettings" ? (
                         <>
@@ -1057,14 +1142,19 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                           >
                             Load
                           </button>
-                          <button
-                            type="button"
-                            onClick={handleSaveChatDirections}
-                            className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
-                            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                          >
-                            Save
-                          </button>
+                          <div className="flex flex-col items-end">
+                            <button
+                              type="button"
+                              onClick={handleSaveChatDirections}
+                              className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                              style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                            >
+                              Save
+                            </button>
+                            {chatSavedFlag && (
+                              <div className="text-[10px] text-green-400 mt-1">Saved!</div>
+                            )}
+                          </div>
                         </>
                       ) : (
                         <>
@@ -1076,26 +1166,36 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                           >
                             Load
                           </button>
-                          <button
-                            type="button"
-                            onClick={handleSaveTemplate}
-                            className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
-                            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                          >
-                            Save
-                          </button>
+                          <div className="flex flex-col items-end">
+                            <button
+                              type="button"
+                              onClick={handleSaveTemplate}
+                              className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                              style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                            >
+                              Save
+                            </button>
+                            {templateSavedFlag && (
+                              <div className="text-[10px] text-green-400 mt-1">Saved!</div>
+                            )}
+                          </div>
                         </>
                       )}
                     </>
                   ) : rightPanelMode === "mcpSettings" ? (
-                    <button
-                      type="button"
-                      onClick={handleSaveMcpSettings}
-                      className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
-                      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-                    >
-                      Save
-                    </button>
+                    <div className="flex flex-col items-end">
+                      <button
+                        type="button"
+                        onClick={handleSaveMcpSettings}
+                        className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors"
+                        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                      >
+                        Save
+                      </button>
+                      {mcpSavedFlag && (
+                        <div className="text-[10px] text-green-400 mt-1">Saved!</div>
+                      )}
+                    </div>
                   ) : (
                     /* view-only: no save button for Previous Notes or Keyboard Shortcuts */
                     null
@@ -1211,6 +1311,37 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     </p>
                   </div>
 
+                  {/* Upload Documents subsection */}
+                  <div className="space-y-1 mt-4">
+                    <div className="text-[11px] text-white/70">
+                      Upload Documents
+                    </div>
+                    
+                    {/* Hidden file input */}
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      onChange={handleDocumentUpload}
+                      style={{ display: 'none' }}
+                      accept=".txt,.md,.js,.ts,.tsx,.jsx,.html,.css,.json,.yaml,.yml,.pdf,.xml,.docx"
+                    />
+                    
+                    {/* Upload button */}
+                    <button
+                      onClick={triggerFileUpload}
+                      className="px-3 py-2 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none transition-colors cursor-pointer"
+                      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                    >
+                      Upload New Document
+                    </button>
+                    
+                    {mcpEnabled && mcpRoot && (
+                      <p className="text-[10px] text-white/70 mt-1">
+                        Documents will be saved to your clinical protocols folder
+                      </p>
+                    )}
+                  </div>
+
                   {/* Status information */}
                   <div className="mt-4 p-2 rounded-md bg-white/5 border border-white/10">
                     <p className="text-[11px] text-white/80">
@@ -1231,7 +1362,7 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     type="file"
                     onChange={handleDocumentUpload}
                     style={{ display: 'none' }}
-                    accept=".txt,.md,.js,.ts,.tsx,.jsx,.html,.css,.json,.yaml,.yml,.pdf,.xml"
+                    accept=".txt,.md,.js,.ts,.tsx,.jsx,.html,.css,.json,.yaml,.yml,.pdf,.xml,.docx"
                   />
                   
                   {/* Upload button */}
@@ -1308,19 +1439,22 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                   )}
                 </div>
               ) : rightPanelMode === "previousNotes" ? (
-                /* Previous Notes panel */
+                /* Previous Notes panel - only list notes */
                 <div>
                   {notes.length > 0 ? (
                     <div className="space-y-4">
                       {/* List of notes */}
                       <div className="mb-2">
                         <div className="text-[11px] text-white/70 mb-1">Select a note:</div>
-                        <div className="space-y-1 max-h-[120px] overflow-y-auto pr-1">
+                        <div className="space-y-1 max-h-[240px] overflow-y-auto pr-1">
                           {notes.map(note => (
                             <div key={note.id} className="flex items-center gap-1">
-                              {/* Select / view note button */}
+                              {/* Select note button */}
                               <button
-                                onClick={() => handleSelectNote(note.id)}
+                                onClick={() => { 
+                                  handleSelectNote(note.id); 
+                                  setRightPanelMode("noteDetail"); 
+                                }}
                                 className={`flex-1 text-left px-2 py-1 rounded-md text-xs ${
                                   selectedNoteId === note.id
                                     ? "bg-white/25 text-white"
@@ -1345,23 +1479,6 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                           ))}
                         </div>
                       </div>
-                      
-                      {/* Selected note content */}
-                      {getSelectedNote() && (
-                        <div>
-                          <div className="text-[11px] text-white/70 mb-1">Note content:</div>
-                          <div
-                            className="w-full min-h-[180px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto"
-                            style={{
-                              WebkitAppRegion: "no-drag",
-                              whiteSpace: "pre-wrap",
-                              lineHeight: "1.4"
-                            } as React.CSSProperties}
-                          >
-                            {getSelectedNote()?.content || ""}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   ) : (
                     <div
@@ -1374,6 +1491,56 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                     >
                       <span className="text-white/50">
                         No previous notes saved.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ) : rightPanelMode === "noteDetail" ? (
+                /* Note Detail panel */
+                <div>
+                  {getSelectedNote() ? (
+                    <div className="space-y-3">
+                      {/* Note header */}
+                      <div className="mb-2">
+                        <div className="font-medium text-[13px]">{getSelectedNote()?.title}</div>
+                        <div className="text-[10px] text-white/60">{getSelectedNote()?.date}</div>
+                      </div>
+                      
+                      {/* Note content */}
+                      <div
+                        className="w-full h-[500px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto"
+                        style={{
+                          WebkitAppRegion: "no-drag",
+                          whiteSpace: "pre-wrap",
+                          lineHeight: "1.4"
+                        } as React.CSSProperties}
+                      >
+                        {getSelectedNote()?.content || ""}
+                      </div>
+                      
+                      {/* Copy button */}
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleCopyNote}
+                          className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 text-[11px] leading-none backdrop-blur-sm transition-colors"
+                          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                        >
+                          {noteCopied ? "Copied" : "Copy"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className="w-full min-h-[240px] rounded-md px-3 py-2 bg-white/10 backdrop-blur-md text-white text-xs border border-white/20 shadow-inner overflow-y-auto flex items-center justify-center"
+                      style={{
+                        WebkitAppRegion: "no-drag",
+                        whiteSpace: "pre-wrap",
+                        lineHeight: "1.4"
+                      } as React.CSSProperties}
+                    >
+                      <span className="text-white/50">
+                        Note not found.
                       </span>
                     </div>
                   )}
@@ -1473,20 +1640,32 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
             } as React.CSSProperties}
           />
 
+          {/* Reminder message when audio is not handled */}
+          {!audioHandled && (
+            <div className="mt-1 mb-2 text-[11px] text-yellow-300 text-center">
+              (save or copy so you don't lose note!)
+            </div>
+          )}
+
           {/* Copy and Save buttons */}
           <div className="mt-3 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={handleSaveToNotes}
-              className={`px-2 py-1 rounded-md ${
-                noteSaved 
-                  ? "bg-green-500/50 text-white" 
-                  : "bg-white/10 hover:bg-white/20 text-white/80"
-              } border border-white/20 text-[11px] leading-none backdrop-blur-sm transition-colors`}
-              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            >
-              {noteSaved ? "Saved!" : "Save to Notes"}
-            </button>
+            <div className="flex flex-col items-center">
+              <button
+                type="button"
+                onClick={handleSaveToNotes}
+                className={`px-2 py-1 rounded-md ${
+                  noteSaved 
+                    ? "bg-green-500/50 text-white" 
+                    : "bg-white/10 hover:bg-white/20 text-white/80"
+                } border border-white/20 text-[11px] leading-none backdrop-blur-sm transition-colors`}
+                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+              >
+                {noteSaved ? "Saved!" : "Save to Notes"}
+              </button>
+              {noteSaved && (
+                <div className="text-[10px] text-green-400 mt-1">Saved!</div>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleCopyTranscript}

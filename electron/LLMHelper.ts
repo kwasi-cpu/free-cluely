@@ -454,10 +454,34 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
   public async analyzeAudioFile(audioPath: string) {
     try {
       const stream = fs.createReadStream(audioPath);
-      const transcript = await this.client.audio.transcriptions.create({
-        file: stream as any,
-        model: "whisper-1"
-      });
+      let transcript;
+      let modelUsed = "gpt-4o-mini-transcribe";
+      
+      try {
+        // First attempt with modern model
+        transcript = await this.client.audio.transcriptions.create({
+          file: stream as any,
+          model: "gpt-4o-mini-transcribe"
+        });
+      } catch (err) {
+        console.warn("[LLMHelper] Modern transcription failed, falling back to whisper-1:", err);
+        // Close and reopen stream for second attempt
+        stream.destroy();
+        const fallbackStream = fs.createReadStream(audioPath);
+        modelUsed = "whisper-1";
+        transcript = await this.client.audio.transcriptions.create({
+          file: fallbackStream as any,
+          model: "whisper-1"
+        });
+      }
+      
+      // Validate transcript
+      if (!transcript || !transcript.text || transcript.text.trim() === "") {
+        throw new Error(`Audio transcription failed: empty transcript from ${modelUsed}`);
+      }
+      
+      // Trim transcript text
+      const trimmedText = transcript.text.trim();
       
       // Now use the transcript to generate a response
       const prompt = `Describe this audio transcript in a short, concise answer. In addition to your main answer, suggest several possible actions or responses the user could take next based on the audio. Do not return a structured JSON object, just answer naturally as you would to a user.`;
@@ -466,7 +490,7 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
         model: "gpt-4o-mini",
         messages: [
           { role: "system", content: this.systemPrompt },
-          { role: "user", content: `${prompt}\n\nTranscript: "${transcript.text}"` }
+          { role: "user", content: `${prompt}\n\nTranscript: "${trimmedText}"` }
         ],
         max_tokens: 256
       });
@@ -475,7 +499,7 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
       return { text, timestamp: Date.now() };
     } catch (error) {
       console.error("Error analyzing audio file:", error);
-      throw error;
+      throw new Error(`Audio analysis failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
 
@@ -493,7 +517,11 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
         "audio/wav": "wav",
         "audio/x-wav": "wav",
         "audio/flac": "flac",
-        "audio/mpga": "mpga"
+        "audio/mpga": "mpga",
+        "audio/x-m4a": "m4a",
+        "audio/aac": "aac",
+        "audio/3gpp": "3gp",
+        "audio/3gpp2": "3g2"
       };
       const ext = mimeToExt[cleanMime] || "webm";
 
@@ -506,10 +534,22 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
       await fs.promises.writeFile(tempFile, buffer);
       
       let transcript;
+      let modelUsed = "gpt-4o-mini-transcribe";
+      
       try {
+        // First attempt with modern model
         const stream = fs.createReadStream(tempFile);
         transcript = await this.client.audio.transcriptions.create({
           file: stream as any,
+          model: "gpt-4o-mini-transcribe"
+        });
+      } catch (err) {
+        console.warn("[LLMHelper] Modern transcription failed, falling back to whisper-1:", err);
+        // Try again with whisper-1
+        const fallbackStream = fs.createReadStream(tempFile);
+        modelUsed = "whisper-1";
+        transcript = await this.client.audio.transcriptions.create({
+          file: fallbackStream as any,
           model: "whisper-1"
         });
       } finally {
@@ -521,6 +561,14 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
         }
       }
       
+      // Validate transcript
+      if (!transcript || !transcript.text || transcript.text.trim() === "") {
+        throw new Error(`Audio transcription failed: empty transcript from ${modelUsed}`);
+      }
+      
+      // Trim transcript text
+      const trimmedText = transcript.text.trim();
+      
       // Now use the transcript to generate a response
       const prompt = `Describe this audio transcript in a short, concise answer. In addition to your main answer, suggest several possible actions or responses the user could take next based on the audio. Do not return a structured JSON object, just answer naturally as you would to a user and be concise.`;
       
@@ -528,7 +576,7 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
         model: "gpt-4o-mini",
         messages: [
           { role: "system", content: this.systemPrompt },
-          { role: "user", content: `${prompt}\n\nTranscript: "${transcript.text}"` }
+          { role: "user", content: `${prompt}\n\nTranscript: "${trimmedText}"` }
         ],
         max_tokens: 256
       });
@@ -537,7 +585,10 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
       return { text, timestamp: Date.now() };
     } catch (error) {
       console.error("Error analyzing audio from base64:", error);
-      throw error;
+      const modelInfo = error instanceof Error && error.message.includes("model") 
+        ? error.message 
+        : "transcription failed";
+      throw new Error(`Audio analysis failed: ${modelInfo}`);
     }
   }
 
@@ -590,6 +641,7 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
     protocolSnippetsJson?: string
   ): Promise<string> {
     try {
+      /* ---------------- document context ---------------- */
       let docContext = ""
       if (documentsJson) {
         docContext = await this.findRelevantDocumentContent(
@@ -598,70 +650,56 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
         )
       }
 
-      let userMsg = ""
-      let systemMsg = chatDirections?.trim() || this.chatSystemPrompt
+      /* ---------------- system message ------------------ */
+      const systemMsg = chatDirections?.trim() || ""
 
-      // Process protocol snippets if provided
+      /* ---------------- user message -------------------- */
+      let userMsg = ""
+
+      // ---- protocol snippets take precedence ----
       if (protocolSnippetsJson) {
         try {
-          const snippets: Array<{ 
-            file: string; 
-            snippet: string; 
-            startLine?: number; 
-            endLine?: number; 
-            score: number 
+          const snippets: Array<{
+            file: string
+            snippet: string
+            startLine?: number
+            endLine?: number
+            score: number
           }> = JSON.parse(protocolSnippetsJson)
-          
+
           if (Array.isArray(snippets) && snippets.length > 0) {
-            // Build protocol context section
-            let protocolContext = "Protocol snippets:\n\n"
-            
-            snippets.forEach(s => {
-              const lineInfo = s.startLine && s.endLine ? `${s.startLine}–${s.endLine}` : "~"
+            let protocolContext = ""
+            snippets.forEach((s) => {
+              const lineInfo =
+                s.startLine && s.endLine ? `${s.startLine}–${s.endLine}` : "~"
               protocolContext += `[${s.file}: ${lineInfo}]\n${s.snippet.trim()}\n\n`
             })
-            
-            // Add instructions for handling protocol information
-            systemMsg = `${chatDirections?.trim() || this.chatSystemPrompt}
 
-When protocol snippets are provided, structure your response as follows:
-1. First, summarize protocol-specific guidance under the heading "According to your clinical protocols" with bullet points and citations [filename:~lines].
-2. Then, add a section "Based on general medical knowledge" with concise bullet points.
-Keep your total response around 500 tokens.`
-
-            // Build the user message with both document context and protocol snippets
-            userMsg = `I need information about: ${this.normalizeUserMessage(message)}\n\n`
-            
-            if (docContext) {
-              userMsg += `${docContext}\n\n`
-            }
-            
-            userMsg += `${protocolContext}\n\nPlease answer based on the protocol snippets when relevant, citing the source files. Otherwise, use your own knowledge.`
-          } else {
-            // No protocol snippets or empty array, use standard format
-            userMsg = docContext
-              ? `I need information about: ${this.normalizeUserMessage(message)}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
-              : this.normalizeUserMessage(message)
+            userMsg =
+              `Question: ${this.normalizeUserMessage(message)}\n\n` +
+              `${protocolContext.trim()}\n\n` +
+              "Answer ONLY using the information above. Do not add external knowledge. Cite the source after each point using the same [file: lines] format."
           }
-        } catch (error) {
-          console.error("[LLMHelper] Error parsing protocol snippets:", error)
-          // Fall back to standard format if protocol parsing fails
-          userMsg = docContext
-            ? `I need information about: ${this.normalizeUserMessage(message)}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
-            : this.normalizeUserMessage(message)
+        } catch (err) {
+          console.error("[LLMHelper] Error parsing protocol snippets:", err)
         }
-      } else {
-        // No protocol snippets provided, use standard format
-        userMsg = docContext
-          ? `I need information about: ${this.normalizeUserMessage(message)}\n\n${docContext}\n\nPlease answer based on the information in the documents when relevant. Otherwise, use your own knowledge.`
-          : this.normalizeUserMessage(message)
       }
 
-      /* ---------- build messages ---------- */
-      const messages: Array<{ role: "system" | "user"; content: string }> = [
-        { role: "system", content: systemMsg },
-        { role: "user", content: userMsg }
-      ]
+      // ---- fallback to documents or plain query ----
+      if (!userMsg) {
+        if (docContext) {
+          userMsg =
+            `Question: ${this.normalizeUserMessage(message)}\n\n` +
+            `${docContext}`
+        } else {
+          userMsg = this.normalizeUserMessage(message)
+        }
+      }
+
+      /* ---------- build messages array ---------- */
+      const messages: Array<{ role: "system" | "user"; content: string }> = []
+      if (systemMsg) messages.push({ role: "system", content: systemMsg })
+      messages.push({ role: "user", content: userMsg })
 
       const result = await this.client.chat.completions.create({
         model: "gpt-4o-mini",

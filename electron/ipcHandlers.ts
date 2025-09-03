@@ -200,13 +200,14 @@ export function initializeIpcHandlers(appState: AppState): void {
    * ------------------------------------------------------------------ */
 
   // Choose (or change) the clinical-protocols root folder
-  ipcMain.handle("mcp-choose-root", async () => {
-    const res = await dialog.showOpenDialog({
+  ipcMain.handle("mcp-choose-root", () => {
+    // Use synchronous picker for broader type-safety across Electron versions
+    const filePaths = dialog.showOpenDialogSync({
       title: "Select Clinical Protocols Folder",
       properties: ["openDirectory", "createDirectory"]
     })
-    if (res.canceled || res.filePaths.length === 0) return null
-    return res.filePaths[0]
+    if (!filePaths || filePaths.length === 0) return null
+    return filePaths[0]
   })
 
   // Enable/disable + configure MCP (auto-starts server if enabled)
@@ -226,8 +227,22 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   )
 
+  // Save a binary (base-64) upload – e.g. PDF, DOCX – to MCP root
+  ipcMain.handle(
+    "mcp-save-upload-binary",
+    async (_e, name: string, base64: string) => {
+      return appState.getMCPManager().saveUploadBinary(name, base64)
+    }
+  )
+
   // Search clinical protocols for relevant snippets
   ipcMain.handle("mcp-search-docs", async (_e, query: string) => {
     return appState.getMCPManager().search(query)
+  })
+
+  // Retrieve current MCP configuration (enabled flag & root path)
+  ipcMain.handle("mcp-get-config", async () => {
+    const mgr = appState.getMCPManager()
+    return { enabled: mgr.isEnabled(), root: mgr.getRoot() }
   })
 }

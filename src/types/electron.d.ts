@@ -32,6 +32,8 @@ export interface ElectronAPI {
   mcpChooseRoot: () => Promise<string | null>
   mcpSetConfig: (cfg: { enabled: boolean; root: string }) => Promise<{ success: true }>
   mcpSaveUpload: (name: string, content: string) => Promise<{ success: boolean; path?: string; error?: string }>
+  /** Save binary (base-64) content — e.g. PDF, DOCX — to the MCP folder */
+  mcpSaveUploadBinary: (name: string, base64: string) => Promise<{ success: boolean; path?: string; error?: string }>
   mcpSearchDocs: (
     query: string
   ) => Promise<

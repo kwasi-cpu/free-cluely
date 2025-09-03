@@ -82,6 +82,22 @@ If you see errors:
 3. Run `npm install` again
 4. Try running the app again using Method 1
 
+## 🛠️ Development Guidelines
+
+This project follows a **single-repository cross-platform approach**.  
+While the MVP is macOS-first, all code is written with future Windows (and Linux) support in mind.
+
+Please read and follow:
+
+1. [Cross-Platform Development Guidelines](docs/development/cross-platform-guidelines.md) – core principles & patterns  
+2. [Platform-Specific Features Table](docs/development/platform-specific-features.md) – current list of macOS-only code paths and Windows plans  
+3. Utility helpers in [`src/lib/platform.ts`](src/lib/platform.ts) – use `isMac`, `isWindows`, `getPlatformValue`, etc., instead of hard-coding `process.platform` checks.
+
+Contributors are encouraged to:
+* Keep platform-specific logic behind clear conditionals
+* Avoid hard dependencies on macOS-only APIs where possible
+* Update the docs when adding new platform-specific behavior
+
 ## Contribution
 
 I'm unable to maintain this repo actively because I do not have the time for it. Please do not create issues, if you have any PRs feel free to create them and i'll review and merge it.

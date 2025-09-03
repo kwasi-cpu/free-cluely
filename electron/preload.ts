@@ -45,6 +45,10 @@ interface ElectronAPI {
     name: string,
     content: string
   ) => Promise<{ success: boolean; path?: string; error?: string }>
+  mcpSaveUploadBinary: (
+    name: string,
+    base64: string
+  ) => Promise<{ success: boolean; path?: string; error?: string }>
   mcpSearchDocs: (
     query: string
   ) => Promise<
@@ -56,6 +60,9 @@ interface ElectronAPI {
       score: number
     }>
   >
+
+  /* Fetch current MCP configuration */
+  mcpGetConfig: () => Promise<{ enabled: boolean; root: string | null }>
 }
 
 export const PROCESSING_EVENTS = {
@@ -199,7 +206,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("mcp-set-config", cfg),
   mcpSaveUpload: (name: string, content: string) =>
     ipcRenderer.invoke("mcp-save-upload", name, content),
+  mcpSaveUploadBinary: (name: string, base64: string) =>
+    ipcRenderer.invoke("mcp-save-upload-binary", name, base64),
   mcpSearchDocs: (query: string) => ipcRenderer.invoke("mcp-search-docs", query),
+  mcpGetConfig: () => ipcRenderer.invoke("mcp-get-config"),
 
   /* Low-level invoke passthrough (keep last) */
   invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args)

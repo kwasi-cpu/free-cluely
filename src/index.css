@@ -2,6 +2,17 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ------------------------------------------------------------------
+   Prevent the *page* itself from scrolling.  The overlay’s root
+   Electron window should stay fixed; only inner panels (which set
+   their own `overflow-y`) may scroll.
+------------------------------------------------------------------- */
+html,
+body {
+  overflow: hidden !important;
+  height: 100%;
+}
+
 /* Liquid Glass Effect Base */
 .liquid-glass {
   /* Darker, less-transparent glass */
@@ -192,9 +203,9 @@ button, input, select, textarea, .interactive {
 [data-overlay-panel] {
   display: inline-flex;
   flex-direction: column;
-  width: 350px;
-  max-width: 350px;
-  min-width: 350px;
+  width: 333px;
+  max-width: 333px;
+  min-width: 333px;
   box-sizing: border-box;
   pointer-events: auto;
   overflow: hidden; /* confine children horizontally */

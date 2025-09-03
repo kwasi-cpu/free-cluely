@@ -160,6 +160,33 @@ export class MCPManager {
   }
 
   /**
+   * Expand query with relevant medical synonyms and related phrases
+   */
+  private expandQueryPhrases(query: string): string[] {
+    const phrases: string[] = [];
+    const lowerQuery = query.toLowerCase();
+    const tokens = lowerQuery.split(/\s+/);
+    
+    // OCD expansions
+    if (lowerQuery.includes('ocd')) {
+      phrases.push('obsessive compulsive disorder');
+      phrases.push('obsessive-compulsive disorder');
+      phrases.push('obsessive compulsive');
+    }
+    
+    // Anorexia expansions
+    if (
+      lowerQuery.includes('anorexia') || 
+      lowerQuery.includes('anorexic') ||
+      tokens.includes('an')
+    ) {
+      phrases.push('anorexia nervosa');
+    }
+    
+    return phrases;
+  }
+
+  /**
    * Search for content in files within the MCP root
    */
   public async search(query: string): Promise<Array<{ 
@@ -183,6 +210,9 @@ export class MCPManager {
     try {
       // Tokenize and stem the query
       const queryTokens = this.tokenize(query);
+      
+      // Get synonym phrases to search for
+      const phrases = this.expandQueryPhrases(query);
       
       // Get all files recursively
       const files = await this.getAllFiles(this.root, signal);
@@ -209,7 +239,7 @@ export class MCPManager {
           if (!content) continue;
           
           // Find windows around query matches
-          const windows = this.findMatchingWindows(content, queryTokens, file);
+          const windows = this.findMatchingWindows(content, queryTokens, phrases, file);
           
           // Add windows to results
           results.push(...windows);
@@ -346,7 +376,12 @@ export class MCPManager {
   /**
    * Find windows around matching terms in content
    */
-  private findMatchingWindows(content: string, queryTokens: string[], filePath: string): Array<{ 
+  private findMatchingWindows(
+    content: string, 
+    queryTokens: string[], 
+    phrases: string[],
+    filePath: string
+  ): Array<{ 
     file: string; 
     snippet: string; 
     start: number; 
@@ -379,6 +414,25 @@ export class MCPManager {
         });
         
         index = contentLower.indexOf(token, index + token.length);
+      }
+    }
+    
+    // Find all occurrences of each phrase (exact match)
+    for (const phrase of phrases) {
+      let index = contentLower.indexOf(phrase);
+      while (index !== -1) {
+        const windowStart = Math.max(0, index - 400);
+        const windowEnd = Math.min(content.length, index + phrase.length + 400);
+        
+        // Phrases are more valuable than individual tokens
+        windows.push({
+          file: filePath,
+          start: windowStart,
+          end: windowEnd,
+          score: 2 // Higher score for phrase matches
+        });
+        
+        index = contentLower.indexOf(phrase, index + phrase.length);
       }
     }
     

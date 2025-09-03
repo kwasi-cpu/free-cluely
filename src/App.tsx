@@ -61,6 +61,11 @@ declare global {
         name: string,
         content: string
       ) => Promise<{ success: boolean; path?: string; error?: string }>
+      /** Save binary (base-64) content — e.g. PDF, DOCX — to the MCP folder */
+      mcpSaveUploadBinary: (
+        name: string,
+        base64: string
+      ) => Promise<{ success: boolean; path?: string; error?: string }>
       mcpSearchDocs: (
         query: string
       ) => Promise<
@@ -72,6 +77,8 @@ declare global {
           score: number
         }>
       >
+      /* Retrieve current MCP configuration */
+      mcpGetConfig: () => Promise<{ enabled: boolean; root: string | null }>
     }
   }
 }
@@ -106,46 +113,24 @@ const App: React.FC = () => {
     }
   }, [])
 
+  /* ------------------------------------------------------------------
+   * One-shot dimension report
+   * ------------------------------------------------------------------
+   * Queue.tsx already installs its own ResizeObserver / MutationObserver
+   * (with throttling) when any overlay panel is open.  Having a second
+   * set here was causing an IPC call on every keystroke inside large
+   * textareas, leading to noticeable typing latency.
+   *
+   * We now compute the height *once* whenever the top-level `view`
+   * changes.  Fine-grained resizing is delegated to Queue.tsx.
+   * ------------------------------------------------------------------ */
   useEffect(() => {
     if (!containerRef.current) return
 
-    const updateHeight = () => {
-      if (!containerRef.current) return
-      const height = containerRef.current.scrollHeight
-      // Clamp width so the overlay never expands horizontally.
-      // We always report the fixed panel width (350 px) regardless
-      // of the content’s natural scroll width.
-      const width = 350
-      window.electronAPI?.updateContentDimensions({ width, height })
-    }
-
-    const resizeObserver = new ResizeObserver(() => {
-      updateHeight()
-    })
-
-    // Initial height update
-    updateHeight()
-
-    // Observe for changes
-    resizeObserver.observe(containerRef.current)
-
-    // Also update height when view changes
-    const mutationObserver = new MutationObserver(() => {
-      updateHeight()
-    })
-
-    mutationObserver.observe(containerRef.current, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      characterData: true
-    })
-
-    return () => {
-      resizeObserver.disconnect()
-      mutationObserver.disconnect()
-    }
-  }, [view]) // Re-run when view changes
+    const height = containerRef.current.scrollHeight
+    const width = 333 // fixed overlay width
+    window.electronAPI?.updateContentDimensions({ width, height })
+  }, [view])
 
   useEffect(() => {
     const cleanupFunctions = [
@@ -196,15 +181,57 @@ const App: React.FC = () => {
 
   }, []);
 
+  /* ------------------------------------------------------------------
+   * Prevent the *overlay window itself* from scrolling.  We still allow
+   * wheel/touch scrolling **inside** elements that explicitly set
+   * `overflow-y: auto | scroll` **and** have content taller than the
+   * element.  Everywhere else we call preventDefault() so the invisible
+   * Electron layer never slides off-screen.
+   * ------------------------------------------------------------------ */
+  useEffect(() => {
+    const allowScroll = (start: HTMLElement | null): boolean => {
+      let el: HTMLElement | null = start
+      while (el && el !== document.body) {
+        const cs = window.getComputedStyle(el)
+        const oy = cs.overflowY
+        const canScroll =
+          (oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight
+        if (canScroll) return true
+        el = el.parentElement
+      }
+      return false
+    }
+
+    const onWheel = (e: WheelEvent) => {
+      if (!allowScroll(e.target as HTMLElement)) {
+        e.preventDefault()
+      }
+    }
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!allowScroll(e.target as HTMLElement)) {
+        e.preventDefault()
+      }
+    }
+
+    window.addEventListener("wheel", onWheel, { passive: false })
+    window.addEventListener("touchmove", onTouchMove, { passive: false })
+
+    return () => {
+      window.removeEventListener("wheel", onWheel as any)
+      window.removeEventListener("touchmove", onTouchMove as any)
+    }
+  }, [])
+
   return (
     <div 
       ref={containerRef} 
       className="min-h-0"
       style={{ 
         display: 'inline-flex',
-        width: 350,
-        maxWidth: 350,
-        minWidth: 350,
+        width: 333,
+        maxWidth: 333,
+        minWidth: 333,
         flexDirection: 'column',
         overflow: 'hidden',
         minHeight: '40px',
