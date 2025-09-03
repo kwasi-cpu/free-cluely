@@ -498,9 +498,8 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
               /* ------------- EMPTY STATE: only input form ------------- */
               <div
                 className="mt-4 w-full mx-auto liquid-glass chat-container p-4 flex flex-col relative"
-                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-              >
                 style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+              >
                 <button
                   onClick={() => setActiveOverlay('none')}
                   title="Close"
