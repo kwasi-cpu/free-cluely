@@ -57,6 +57,27 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
   const [rollingSummary, setRollingSummary] = useState("")
   const chatInputRef = useRef<HTMLInputElement>(null)
 
+  /* --------------------------------------------------------------
+   * Debounced window-resize helpers (mitigate macOS size HUD)
+   * -------------------------------------------------------------- */
+  const resizeTimerRef = useRef<number | null>(null)
+  const lastDimsRef = useRef<{ width: number; height: number } | null>(null)
+  const lastAppliedHeightRef = useRef<number | null>(null)
+  const scheduleWindowResize = (dims: { width: number; height: number }) => {
+    lastDimsRef.current = dims
+    if (resizeTimerRef.current) {
+      window.clearTimeout(resizeTimerRef.current)
+    }
+    resizeTimerRef.current = window.setTimeout(() => {
+      const d = lastDimsRef.current
+      if (d) {
+        window.electronAPI.updateContentDimensions(d)
+        lastAppliedHeightRef.current = d.height
+      }
+      resizeTimerRef.current = null
+    }, 180) // debounce delay (ms)
+  }
+
   // MCP state
   const [mcpEnabled, setMcpEnabled] = useState(false)
   const [mcpRoot, setMcpRoot] = useState("")
@@ -515,10 +536,12 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
         contentHeight = Math.min(contentHeight, MAX_H)
       }
 
-      window.electronAPI.updateContentDimensions({
-        width: 333,
-        height: Math.ceil(contentHeight)
-      })
+      const target = { width: 333, height: Math.ceil(contentHeight) }
+      if (lastAppliedHeightRef.current !== null) {
+        const delta = Math.abs(target.height - lastAppliedHeightRef.current)
+        if (delta < 2) return
+      }
+      scheduleWindowResize(target)
     }
 
     /* ------------------------------------------------------------------
@@ -596,6 +619,16 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     ]
 
     return () => {
+      /* ---------------- Flush any pending debounced resize --------------- */
+      if (resizeTimerRef.current) {
+        window.clearTimeout(resizeTimerRef.current)
+        if (lastDimsRef.current) {
+          window.electronAPI.updateContentDimensions(lastDimsRef.current)
+          lastAppliedHeightRef.current = lastDimsRef.current.height
+        }
+        resizeTimerRef.current = null
+      }
+
       resizeObserver.disconnect()
       mutationObserver.disconnect()
       cleanupFunctions.forEach((cleanup) => cleanup())

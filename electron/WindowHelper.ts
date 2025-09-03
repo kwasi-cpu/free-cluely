@@ -59,7 +59,7 @@ export class WindowHelper {
       y: currentY,
       width: newWidth,
       height: newHeight
-    }, process.platform === 'darwin')
+    }, /* animate = */ false)   // Disable animation to reduce macOS resize-HUD flashes
 
     // Update internal state
     this.windowPosition = { x: newX, y: currentY }
@@ -407,10 +407,7 @@ this._ignoringMouse = true;
     }
 
     // Apply bounds (animate on macOS for smoother UX)
-    this.mainWindow.setContentBounds(
-      newBounds,
-      process.platform === "darwin"
-    )
+    this.mainWindow.setContentBounds(newBounds, /* animate = */ false)
 
     // Update cached size
     this.windowSize = { width: newBounds.width, height: 40 }
