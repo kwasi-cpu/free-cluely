@@ -271,6 +271,23 @@ export function initializeIpcHandlers(appState: AppState): void {
   )
 
   /* ------------------------------------------------------------------
+   * Lightweight document-retrieval helper for RAG (uploaded docs)
+   * ------------------------------------------------------------------ */
+  ipcMain.handle(
+    "doc-retrieve",
+    async (_e, query: string, documentsJson: string) => {
+      try {
+        return appState.processingHelper
+          .getLLMHelper()
+          .findRelevantDocumentContent(query, documentsJson)
+      } catch (err) {
+        console.error("[ipc] doc-retrieve error:", err)
+        throw err
+      }
+    }
+  )
+
+  /* ------------------------------------------------------------------
    * Model Context Protocol (MCP) integration
    * ------------------------------------------------------------------ */
 

@@ -240,8 +240,60 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     setChatLoading(true)
     setActiveOverlay("chat")
 
-    // Build payload for LLM
-    const { messages } = buildMessages(userText, "normal")
+    /* --------------------------------------------------------------
+     * ---- Optional RAG grounding (MCP + uploaded docs) ----
+     * -------------------------------------------------------------- */
+    let prefaceSystem: string | undefined
+    if (useDocumentContext) {
+      const sections: string[] = []
+
+      /* ---- MCP protocol search ---- */
+      try {
+        if (mcpEnabled) {
+          const prot = await window.electronAPI.mcpSearchDocs(userText)
+          if (prot && prot.length) {
+            const lines = prot.map((s: any) => {
+              const span =
+                s.startLine && s.endLine ? `${s.startLine}–${s.endLine}` : "~"
+              return `[${s.file}: ${span}]\n${(s.snippet || "").trim()}`
+            })
+            sections.push(`Clinical protocols:\n${lines.join("\n\n")}`)
+          }
+        }
+      } catch (e) {
+        /* non-fatal – ignore */
+      }
+
+      /* ---- Uploaded documents retrieval ---- */
+      try {
+        const docsJson = localStorage.getItem("uploadedDocuments:list")
+        if (docsJson) {
+          const docText = await window.electronAPI.chatDocRetrieve(
+            userText,
+            docsJson
+          )
+          if (docText && docText.trim()) sections.push(docText.trim())
+        }
+      } catch (e) {
+        /* non-fatal – ignore */
+      }
+
+      if (sections.length) {
+        prefaceSystem =
+          "Grounding context (use as primary source; cite [file:lines] when possible). " +
+          "If information is missing here, say so.\n\n" +
+          sections.join("\n\n")
+      }
+    }
+
+    /* ---- Build chat payload & inject preface ---- */
+    const built = buildMessages(userText, "normal")
+    const messages = built.messages
+    if (prefaceSystem) {
+      const insertAt = messages.findIndex((m) => m.role !== "system")
+      const idx = insertAt === -1 ? messages.length : insertAt
+      messages.splice(idx, 0, { role: "system", content: prefaceSystem })
+    }
     const requestId = `req_${Date.now()}_${Math.random()
       .toString(36)
       .slice(2, 8)}`

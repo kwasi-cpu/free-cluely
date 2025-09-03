@@ -88,6 +88,9 @@ interface ElectronAPI {
     recentMessages: Array<{ role: string; content: string }>,
     targetTokens?: number
   ) => Promise<string>
+
+  /* ---------------- Document snippet retrieval (uploaded docs) ---- */
+  chatDocRetrieve: (query: string, documentsJson: string) => Promise<string>
 }
 
 export const PROCESSING_EVENTS = {
@@ -266,6 +269,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     recentMessages: Array<{ role: string; content: string }>,
     targetTokens?: number
   ) => ipcRenderer.invoke("chat-summarize", previousSummary, recentMessages, targetTokens),
+
+  /* ---------- Doc retrieval for RAG ---------- */
+  chatDocRetrieve: (query: string, documentsJson: string) =>
+    ipcRenderer.invoke("doc-retrieve", query, documentsJson),
 
   /* Low-level invoke passthrough (keep last) */
   invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args)
