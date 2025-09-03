@@ -63,6 +63,31 @@ interface ElectronAPI {
 
   /* Fetch current MCP configuration */
   mcpGetConfig: () => Promise<{ enabled: boolean; root: string | null }>
+
+  /* ---------------- Chat streaming + summary ---------------- */
+  chatStreamStart: (payload: {
+    requestId: string
+    messages: Array<{
+      role: "system" | "user" | "assistant"
+      content: any
+    }>
+    model?: string
+    max_tokens?: number
+  }) => Promise<void>
+  onChatStreamChunk: (
+    cb: (data: { requestId: string; delta: string }) => void
+  ) => () => void
+  onChatStreamEnd: (
+    cb: (data: { requestId: string }) => void
+  ) => () => void
+  onChatStreamError: (
+    cb: (data: { requestId: string; error: string }) => void
+  ) => () => void
+  chatSummarize: (
+    previousSummary: string,
+    recentMessages: Array<{ role: string; content: string }>,
+    targetTokens?: number
+  ) => Promise<string>
 }
 
 export const PROCESSING_EVENTS = {
@@ -210,6 +235,37 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("mcp-save-upload-binary", name, base64),
   mcpSearchDocs: (query: string) => ipcRenderer.invoke("mcp-search-docs", query),
   mcpGetConfig: () => ipcRenderer.invoke("mcp-get-config"),
+
+  /* ---------- Chat streaming ---------- */
+  chatStreamStart: (payload: {
+    requestId: string
+    messages: Array<{
+      role: "system" | "user" | "assistant"
+      content: any
+    }>
+    model?: string
+    max_tokens?: number
+  }) => ipcRenderer.invoke("chat-stream-start", payload),
+  onChatStreamChunk: (cb: (d: { requestId: string; delta: string }) => void) => {
+    const sub = (_: any, data: { requestId: string; delta: string }) => cb(data)
+    ipcRenderer.on("chat-stream-chunk", sub)
+    return () => ipcRenderer.removeListener("chat-stream-chunk", sub)
+  },
+  onChatStreamEnd: (cb: (d: { requestId: string }) => void) => {
+    const sub = (_: any, data: { requestId: string }) => cb(data)
+    ipcRenderer.on("chat-stream-end", sub)
+    return () => ipcRenderer.removeListener("chat-stream-end", sub)
+  },
+  onChatStreamError: (cb: (d: { requestId: string; error: string }) => void) => {
+    const sub = (_: any, data: { requestId: string; error: string }) => cb(data)
+    ipcRenderer.on("chat-stream-error", sub)
+    return () => ipcRenderer.removeListener("chat-stream-error", sub)
+  },
+  chatSummarize: (
+    previousSummary: string,
+    recentMessages: Array<{ role: string; content: string }>,
+    targetTokens?: number
+  ) => ipcRenderer.invoke("chat-summarize", previousSummary, recentMessages, targetTokens),
 
   /* Low-level invoke passthrough (keep last) */
   invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args)

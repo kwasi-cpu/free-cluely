@@ -53,6 +53,8 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
   const [chatMessages, setChatMessages] = useState<{role: "user"|"gemini", text: string}[]>([])
   const [chatLoading, setChatLoading] = useState(false)
   const [useDocumentContext, setUseDocumentContext] = useState(true)
+  /* Rolling summary (hybrid memory) */
+  const [rollingSummary, setRollingSummary] = useState("")
   const chatInputRef = useRef<HTMLInputElement>(null)
 
   // MCP state
@@ -149,6 +151,67 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     setToastOpen(true)
   }
 
+  /* ------------------------------------------------------------------
+   * Build chat-completion payload
+   * ------------------------------------------------------------------ */
+  const buildMessages = (
+    userText: string,
+    mode: "normal" | "seeMore" = "normal"
+  ): {
+    messages: Array<{
+      role: "system" | "user" | "assistant"
+      content: any
+    }>
+    chatDirections?: string
+  } => {
+    const chatDirections =
+      localStorage.getItem("chat:directions") || undefined
+
+    const messages: Array<{
+      role: "system" | "user" | "assistant"
+      content: any
+    }> = []
+
+    /* ---- System-level directions (from Settings panel) ---- */
+    if (chatDirections) {
+      messages.push({ role: "system", content: chatDirections })
+    }
+
+    /* ---- Rolling summary (hybrid memory) ---- */
+    if (rollingSummary) {
+      messages.push({
+        role: "system",
+        content:
+          "Conversation summary so far (for context only):\n" +
+          rollingSummary
+      })
+    }
+
+    /* ---- Recent history (last 6–8 turns) ---- */
+    chatMessages
+      .slice(-8)
+      .forEach((m) =>
+        messages.push({
+          role: m.role === "gemini" ? "assistant" : "user",
+          content: m.text
+        })
+      )
+
+    /* ---- Current turn ---- */
+    if (mode === "normal") {
+      messages.push({ role: "user", content: userText })
+    } else {
+      messages.push({
+        role: "user",
+        content:
+          "Continue and deepen the last answer without repeating sentences. " +
+          "Add helpful details, examples, and next steps."
+      })
+    }
+
+    return { messages, chatDirections }
+  }
+
   const handleDeleteScreenshot = async (index: number) => {
     const screenshotToDelete = screenshots[index]
 
@@ -170,120 +233,182 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
   const handleChatSend = async () => {
     if (!chatInput.trim()) return
-    // Start fresh for each user question: clear previous chat history
-    setChatMessages([{ role: "user", text: chatInput }])
-    setChatLoading(true)
+    const userText = chatInput
+    // keep history; just append the new user message
+    setChatMessages((msgs) => [...msgs, { role: "user", text: userText }])
     setChatInput("")
-    try {
-      // Make sure the panel stays open even if it was closed meanwhile
-      setActiveOverlay('chat')
+    setChatLoading(true)
+    setActiveOverlay("chat")
 
-      // Pull user-configured chat directions from localStorage
-      const chatDirections =
-        localStorage.getItem("chat:directions") || undefined
+    // Build payload for LLM
+    const { messages } = buildMessages(userText, "normal")
+    const requestId = `req_${Date.now()}_${Math.random()
+      .toString(36)
+      .slice(2, 8)}`
 
-      // Options for the chat API call
-      const options: {
-        documentsJson?: string;
-        chatDirections?: string;
-        protocolSnippetsJson?: string;
-      } = { chatDirections }
+    // Placeholder assistant message to stream into
+    setChatMessages((msgs) => [...msgs, { role: "gemini", text: "" }])
 
-      // Check if we should use MCP search or regular document context
-      if (useDocumentContext) {
-        /* ----------------------------------------------------------
-         * Clinical-protocols (MCP) search
-         * ----------------------------------------------------------
-         * The main process now auto-creates & configures a default
-         * `clinical-protocols` folder on startup.  That means we
-         * might have a working MCP search even when the renderer’s
-         * localStorage hasn’t stored a `mcp:root` yet.  Therefore we
-         * only need to check that MCP is enabled – the root path
-         * lives in the main process.
-         * ---------------------------------------------------------- */
-        if (mcpEnabled) {
-          // Use MCP search for clinical protocols
-          try {
-            const results = await window.electronAPI.mcpSearchDocs(chatInput)
-            if (results && results.length > 0) {
-              // We have protocol matches, include them in the request
-              options.protocolSnippetsJson = JSON.stringify(results)
-              console.log("[Queue] Using MCP protocol snippets:", results.length)
+    let ended = false
+
+    const offChunk = window.electronAPI.onChatStreamChunk(
+      ({ requestId: id, delta }) => {
+        if (id !== requestId || ended) return
+        setChatMessages((msgs) => {
+          const copy = msgs.slice()
+          for (let i = copy.length - 1; i >= 0; i--) {
+            if (copy[i].role === "gemini") {
+              copy[i] = { ...copy[i], text: copy[i].text + (delta || "") }
+              break
             }
-          } catch (err) {
-            console.error("Error searching MCP protocols:", err)
           }
-        }
-
-        // Always include regular document context as well
-        try {
-          const documents = localStorage.getItem("uploadedDocuments:list")
-          if (documents) {
-            options.documentsJson = documents
-          }
-        } catch (err) {
-          console.error("Error getting documents for context:", err)
-        }
+          return copy
+        })
       }
+    )
 
-      const raw = await window.electronAPI.invoke(
-        "gemini-chat",
-        chatInput,
-        options
-      )
-      console.log("[Queue] gemini-chat response:", raw)
-
-      // Gemini should return a string, but stringify defensively
-      const response =
-        typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)
-
-      setChatMessages((msgs) => [
-        ...msgs,
-        { role: "gemini", text: response }
-      ])
-    } catch (err) {
-      setChatMessages((msgs) => [...msgs, { role: "gemini", text: "Error: " + String(err) }])
-    } finally {
+    const offEnd = window.electronAPI.onChatStreamEnd(({ requestId: id }) => {
+      if (id !== requestId) return
+      ended = true
       setChatLoading(false)
-      chatInputRef.current?.focus()
+      offChunk()
+      offEnd()
+      offErr()
+
+      // refresh rolling summary asynchronously
+      setTimeout(async () => {
+        try {
+          const recent = [...chatMessages, { role: "user", text: userText }]
+            .slice(-4)
+            .map((m) => ({
+              role: m.role === "gemini" ? "assistant" : "user",
+              content: m.text,
+            }))
+          const next = await window.electronAPI.chatSummarize(
+            rollingSummary,
+            recent,
+            400
+          )
+          setRollingSummary(next)
+        } catch {
+          /* ignore summarization errors */
+        }
+      }, 0)
+    })
+
+    const offErr = window.electronAPI.onChatStreamError(
+      ({ requestId: id, error }) => {
+        if (id !== requestId) return
+        ended = true
+        setChatLoading(false)
+        offChunk()
+        offEnd()
+        offErr()
+        setChatMessages((msgs) => {
+          const copy = msgs.slice()
+          for (let i = copy.length - 1; i >= 0; i--) {
+            if (copy[i].role === "gemini") {
+              copy[i] = { ...copy[i], text: `Error: ${String(error)}` }
+              break
+            }
+          }
+          return copy
+        })
+      }
+    )
+
+    try {
+      await window.electronAPI.chatStreamStart({
+        requestId,
+        messages,
+        model: "gpt-4o-mini",
+        max_tokens: 500,
+      })
+    } catch (err) {
+      // fallback on error
+      setChatMessages((msgs) => {
+        const copy = msgs.slice()
+        for (let i = copy.length - 1; i >= 0; i--) {
+          if (copy[i].role === "gemini") {
+            copy[i] = { ...copy[i], text: `Error: ${String(err)}` }
+            break
+          }
+        }
+        return copy
+      })
+      setChatLoading(false)
+      offChunk()
+      offEnd()
+      offErr()
     }
   }
 
   /* ---------- "Say more" helper --------- */
   const handleSayMore = async () => {
     // Find last assistant reply
-    const lastGemini = [...chatMessages].reverse().find(m => m.role === "gemini")
+    const lastGemini = [...chatMessages].reverse().find(m => m.role === 'gemini')
     if (!lastGemini) return
 
+    setActiveOverlay('chat')
     setChatLoading(true)
-    try {
-      // Make sure the panel stays open
-      setActiveOverlay('chat')
-      
-      const prompt =
-        `Please expand on this answer with more detail, examples, and actionable steps. ` +
-        `Keep it concise and useful.\n\nAnswer to expand:\n${lastGemini.text}`
 
-      // Include any saved chat directions in the options object
-      const chatDirections =
-        localStorage.getItem("chat:directions") || undefined
+    const { messages } = buildMessages('', 'seeMore')
+    const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2,8)}`
 
-      const raw = await window.electronAPI.invoke(
-        "gemini-chat",
-        prompt,
-        { chatDirections }
-      )
-      const response = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)
+    // Insert placeholder assistant message
+    setChatMessages(msgs => [...msgs, { role: 'gemini', text: '' }])
 
-      setChatMessages(msgs => [...msgs, { role: "gemini", text: response }])
-    } catch (err) {
-      setChatMessages(msgs => [
-        ...msgs,
-        { role: "gemini", text: "Error: " + String(err) }
-      ])
-    } finally {
+    let ended = false
+    const offChunk = window.electronAPI.onChatStreamChunk(({ requestId: id, delta }) => {
+      if (id !== requestId || ended) return
+      setChatMessages((msgs) => {
+        const copy = msgs.slice()
+        for (let i = copy.length - 1; i >= 0; i--) {
+          if (copy[i].role === 'gemini') { copy[i] = { ...copy[i], text: copy[i].text + (delta || '') }; break }
+        }
+        return copy
+      })
+    })
+    const offEnd = window.electronAPI.onChatStreamEnd(({ requestId: id }) => {
+      if (id !== requestId) return
+      ended = true
       setChatLoading(false)
-      chatInputRef.current?.focus()
+      offChunk(); offEnd(); offErr();
+      // Background refresh of rolling summary with the latest few turns
+      setTimeout(async () => {
+        try {
+          const recent = chatMessages.slice(-4).map(m => ({ role: m.role === 'gemini' ? 'assistant' : 'user', content: m.text }))
+          const next = await window.electronAPI.chatSummarize(rollingSummary, recent, 400)
+          setRollingSummary(next)
+        } catch {}
+      }, 0)
+    })
+    const offErr = window.electronAPI.onChatStreamError(({ requestId: id, error }) => {
+      if (id !== requestId) return
+      ended = true
+      setChatLoading(false)
+      offChunk(); offEnd(); offErr();
+      setChatMessages((msgs) => {
+        const copy = msgs.slice()
+        for (let i = copy.length - 1; i >= 0; i--) {
+          if (copy[i].role === 'gemini') { copy[i] = { ...copy[i], text: `Error: ${String(error)}` }; break }
+        }
+        return copy
+      })
+    })
+
+    try {
+      await window.electronAPI.chatStreamStart({ requestId, messages, model: 'gpt-4o-mini', max_tokens: 400 })
+    } catch (err) {
+      setChatLoading(false)
+      offChunk(); offEnd(); offErr();
+      setChatMessages((msgs) => {
+        const copy = msgs.slice()
+        for (let i = copy.length - 1; i >= 0; i--) {
+          if (copy[i].role === 'gemini') { copy[i] = { ...copy[i], text: `Error: ${String(err)}` }; break }
+        }
+        return copy
+      })
     }
   }
 

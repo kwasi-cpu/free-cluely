@@ -716,6 +716,59 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
   }
 
   /* ------------------------------------------------------------------ *
+   * Streaming chat – returns the raw stream (AsyncIterable) so the     *
+   * caller can iterate chunks and pipe them to the UI.                  *
+   * ------------------------------------------------------------------ */
+  public async streamChat(
+    messages: Array<{ role: "system" | "user" | "assistant"; content: any }>,
+    model = "gpt-4o-mini",
+    max_tokens = 500
+  ): Promise<any> {
+    return this.client.chat.completions.create({
+      model,
+      messages,
+      max_tokens,
+      stream: true
+    } as any)
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Rolling-summary compressor – keeps a single concise memory string. *
+   * ------------------------------------------------------------------ */
+  public async summarizeRolling(
+    previousSummary: string,
+    recentMessages: Array<{ role: string; content: string }>,
+    targetTokens = 400
+  ): Promise<string> {
+    try {
+      const systemPrompt =
+        "You compress multi-turn chats into a concise running summary for future turns. " +
+        "Preserve key facts, constraints, decisions, names, and dates. Avoid filler.";
+
+      const userPrompt =
+        `Previous summary (may be empty):\n${previousSummary || "(none)"}\n\n` +
+        `Recent messages:\n${recentMessages
+          .map((m) => `[${m.role}] ${m.content}`)
+          .join("\n")}\n\n` +
+        `Produce a standalone summary ≤ ${targetTokens} tokens. Use neutral, factual prose.`;
+
+      const result = await this.client.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt }
+        ],
+        max_tokens: targetTokens
+      })
+
+      return (result.choices[0]?.message?.content || "").trim()
+    } catch (err) {
+      console.error("[LLMHelper] summarizeRolling failed:", err)
+      return previousSummary // fallback – keep old summary
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
    * Backward-compat shim – remove once all call-sites have migrated.    *
    * ------------------------------------------------------------------ */
   // eslint-disable-next-line @typescript-eslint/naming-convention
@@ -761,4 +814,15 @@ Important: Return ONLY the JSON object, without any markdown formatting or code 
       throw error
     }
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * Renderer ↔︎ LLM role mapper                                         *
+ * ------------------------------------------------------------------ */
+export function mapRendererMessageToChat(
+  msg: { role: string; text: string }
+): { role: "user" | "assistant"; content: string } {
+  if (msg.role === "user") return { role: "user", content: msg.text }
+  if (msg.role === "gemini") return { role: "assistant", content: msg.text }
+  throw new Error(`Unknown renderer role: ${msg.role}`)
 }

@@ -196,6 +196,81 @@ export function initializeIpcHandlers(appState: AppState): void {
   })
 
   /* ------------------------------------------------------------------
+   * Chat streaming + rolling-summary helpers
+   * ------------------------------------------------------------------ */
+
+  // Start a streaming chat completion.  Renderer listens for:
+  //   • chat-stream-chunk { requestId, delta }
+  //   • chat-stream-end   { requestId }
+  //   • chat-stream-error { requestId, error }
+  ipcMain.handle(
+    "chat-stream-start",
+    async (
+      _e,
+      {
+        requestId,
+        messages,
+        model,
+        max_tokens
+      }: {
+        requestId: string
+        messages: Array<{
+          role: "system" | "user" | "assistant"
+          content: any
+        }>
+        model?: string
+        max_tokens?: number
+      }
+    ) => {
+      const mainWindow = appState.getMainWindow()
+      try {
+        const stream =
+          await appState.processingHelper
+            .getLLMHelper()
+            .streamChat(messages, model, max_tokens)
+
+        for await (const chunk of stream as any) {
+          const delta = chunk?.choices?.[0]?.delta?.content || ""
+          if (delta) {
+            mainWindow?.webContents.send("chat-stream-chunk", {
+              requestId,
+              delta
+            })
+          }
+        }
+        mainWindow?.webContents.send("chat-stream-end", { requestId })
+      } catch (err: any) {
+        console.error("[ipc] chat-stream error:", err)
+        mainWindow?.webContents.send("chat-stream-error", {
+          requestId,
+          error: String(err)
+        })
+        throw err
+      }
+    }
+  )
+
+  // Rolling summary helper
+  ipcMain.handle(
+    "chat-summarize",
+    async (
+      _e,
+      previousSummary: string,
+      recentMessages: Array<{ role: string; content: string }>,
+      targetTokens = 400
+    ) => {
+      try {
+        return appState.processingHelper
+          .getLLMHelper()
+          .summarizeRolling(previousSummary, recentMessages, targetTokens)
+      } catch (err) {
+        console.error("[ipc] chat-summarize error:", err)
+        throw err
+      }
+    }
+  )
+
+  /* ------------------------------------------------------------------
    * Model Context Protocol (MCP) integration
    * ------------------------------------------------------------------ */
 
